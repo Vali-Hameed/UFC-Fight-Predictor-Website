@@ -290,11 +290,16 @@ export default function AdminPage() {
                   onChange={() => toggleLogSelection(log.id)}
                   className="w-5 h-5 rounded border-white/20 bg-white/5 accent-accent cursor-pointer"
                 />
-                <div className="flex-1">
-                  <div className="font-semibold text-white">{log.status}</div>
+                <div className="flex-1 min-w-0">
+                  <div className={`font-semibold ${log.status === "FAILED" ? "text-red-400" : "text-white"}`}>{log.status}</div>
                   {log.startedAt && <div className="text-xs text-white/50 mt-0.5">Started: {new Date(log.startedAt).toLocaleString()}</div>}
                   {log.completedAt && <div className="text-xs text-white/50">Completed: {new Date(log.completedAt).toLocaleString()}</div>}
                   <div className="mt-1 text-white/55">Events: {log.eventsFound ?? 0} • Fights: {log.fightsUpdated ?? 0}</div>
+                  {log.errorMessage && (
+                    <div className="mt-2 rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 font-mono text-xs text-red-300 whitespace-pre-wrap break-words">
+                      {log.errorMessage}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"

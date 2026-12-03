@@ -95,6 +95,35 @@ describe("AdminPage", () => {
     });
   });
 
+  it("displays errorMessage for failed scraper logs", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([ // logs
+        {
+          id: 2,
+          startedAt: null,
+          completedAt: null,
+          eventsFound: 0,
+          fightsUpdated: 0,
+          status: "FAILED",
+          errorMessage: "Protocol error (Page.navigate): Cannot navigate to invalid URL",
+        },
+      ]);
+
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("FAILED")).toBeInTheDocument();
+      expect(
+        screen.getByText("Protocol error (Page.navigate): Cannot navigate to invalid URL")
+      ).toBeInTheDocument();
+    });
+  });
+
   it("loads and displays users", async () => {
     mockAuth.token = "admin-token";
     mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
