@@ -53,17 +53,52 @@ class FighterServiceTest {
     }
 
     @Test
-    void getDirectory_NormalizesSpecialCharactersInSearchQuery() {
-        when(fighterRepository.searchFighters(
-                eq("Błachowicz"), eq("blachowicz"), eq("blachowicz"), isNull(), eq(true), any()))
+    void getDirectory_FuzzyMatchesTyposSpecialCharsWordOrderAndCompoundNames() {
+        Fighter jiri = Fighter.builder().id(1L).name("Jiri Prochazka").normalizedName("jiri prochazka").slug("jiri-prochazka").nickname("BJP").category("Light Heavyweight").active(true).build();
+        Fighter jan = Fighter.builder().id(2L).name("Jan Błachowicz").normalizedName("jan blachowicz").slug("jan-blachowicz").category("Light Heavyweight").active(true).build();
+        Fighter dricus = Fighter.builder().id(3L).name("Dricus Du Plessis").normalizedName("dricus du plessis").slug("dricus-du-plessis").nickname("Stillknocks").category("Middleweight").active(true).build();
+        Fighter alex = Fighter.builder().id(4L).name("Alex Pereira").normalizedName("alex pereira").slug("alex-pereira").nickname("Poatan").category("Light Heavyweight").active(true).build();
+        Fighter khamzat = Fighter.builder().id(5L).name("Khamzat Chimaev").normalizedName("khamzat chimaev").slug("khamzat-chimaev").category("Middleweight").active(true).build();
+        Fighter shavkat = Fighter.builder().id(6L).name("Shavkat Rakhmonov").normalizedName("shavkat rakhmonov").slug("shavkat-rakhmonov").category("Welterweight").active(true).build();
+
+        when(fighterRepository.findByDirectoryFilters(isNull(), eq(true)))
+                .thenReturn(List.of(jiri, jan, dricus, alex, khamzat, shavkat));
+        when(fighterRepository.findDistinctCategories()).thenReturn(List.of("Light Heavyweight", "Middleweight", "Welterweight"));
+        when(fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(anyString(), anyString())).thenReturn(List.of());
+
+        assertEquals(List.of("Jiri Prochazka"),
+                fighterService.getDirectory("jiri prohazka", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Jiri Prochazka"),
+                fighterService.getDirectory("Jiří Procházka", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Jiri Prochazka"),
+                fighterService.getDirectory("prochazka jiri", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Jiri Prochazka"),
+                fighterService.getDirectory("jiri prohaz", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Jan Błachowicz"),
+                fighterService.getDirectory("jan blakowicz", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Jan Błachowicz"),
+                fighterService.getDirectory("Błachowicz", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Dricus Du Plessis"),
+                fighterService.getDirectory("dricus duplesis", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Alex Pereira"),
+                fighterService.getDirectory("alex periera", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Khamzat Chimaev"),
+                fighterService.getDirectory("khamzat chimayev", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+        assertEquals(List.of("Shavkat Rakhmonov"),
+                fighterService.getDirectory("shavkat rachmonov", null, true, 0, 24).getContent().stream().map(FighterService.FighterSummaryDto::getName).toList());
+    }
+
+    @Test
+    void getDirectory_UsesSqlPaginationWhenQueryIsBlank() {
+        when(fighterRepository.searchFighters(eq(""), eq(""), eq(""), isNull(), eq(false), any()))
                 .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
         when(fighterRepository.findDistinctCategories()).thenReturn(List.of("Light Heavyweight"));
 
-        FighterService.FighterDirectoryPageDto page = fighterService.getDirectory("Błachowicz", null, true, 0, 24);
+        FighterService.FighterDirectoryPageDto page = fighterService.getDirectory("   ", null, false, 0, 24);
 
         assertEquals(List.of("Light Heavyweight"), page.getCategories());
-        verify(fighterRepository).searchFighters(
-                eq("Błachowicz"), eq("blachowicz"), eq("blachowicz"), isNull(), eq(true), any());
+        verify(fighterRepository).searchFighters(eq(""), eq(""), eq(""), isNull(), eq(false), any());
+        verify(fighterRepository, never()).findByDirectoryFilters(any(), any());
     }
 
     @Test

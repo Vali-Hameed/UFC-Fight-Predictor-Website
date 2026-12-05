@@ -142,7 +142,8 @@ public class FighterService {
                 .replace("þ", "th").replace("Þ", "Th")
                 .replace("ß", "ss")
                 .replace("æ", "ae").replace("Æ", "Ae")
-                .replace("œ", "oe").replace("Œ", "Oe");
+                .replace("œ", "oe").replace("Œ", "Oe")
+                .replace("ı", "i").replace("İ", "I");
         String decomposed = Normalizer.normalize(transliterated, Normalizer.Form.NFD);
         String noAccents = decomposed.replaceAll("\\p{M}", "");
         // Strip apostrophes cleanly so O'Malley matches OMalley / O Malley via compact matching too
@@ -350,11 +351,56 @@ public class FighterService {
         String rawQ = q != null ? q.trim() : "";
         String normQ = normalizeName(rawQ);
         String compactQ = normQ.replace(" ", "");
-        Page<Fighter> result = fighterRepository.searchFighters(
-                rawQ, normQ, compactQ, category, activeOnly, PageRequest.of(safePage, safeSize));
+
+        List<Fighter> pageFighters;
+        long totalElements;
+        int totalPages;
+        boolean last;
+
+        if (normQ.isBlank()) {
+            Page<Fighter> result = fighterRepository.searchFighters(
+                    "", "", "", category, activeOnly, PageRequest.of(safePage, safeSize));
+            pageFighters = result.getContent();
+            totalElements = result.getTotalElements();
+            totalPages = result.getTotalPages();
+            last = result.isLast();
+        } else {
+            List<Fighter> candidates = fighterRepository.findByDirectoryFilters(category, activeOnly);
+            String[] queryTokens = normQ.split(" ");
+            List<ScoredFighter> scored = new ArrayList<>();
+            for (Fighter f : candidates) {
+                int score = scoreSearchMatch(f, normQ, compactQ, queryTokens);
+                if (score > 0) {
+                    scored.add(new ScoredFighter(f, score));
+                }
+            }
+            scored.sort((a, b) -> {
+                int cmp = Integer.compare(b.score(), a.score());
+                if (cmp != 0) return cmp;
+                boolean aPhoto = hasText(a.fighter().getPhotoUrl());
+                boolean bPhoto = hasText(b.fighter().getPhotoUrl());
+                if (aPhoto != bPhoto) return aPhoto ? -1 : 1;
+                boolean aActive = Boolean.TRUE.equals(a.fighter().getActive());
+                boolean bActive = Boolean.TRUE.equals(b.fighter().getActive());
+                if (aActive != bActive) return aActive ? -1 : 1;
+                String aName = a.fighter().getName() != null ? a.fighter().getName() : "";
+                String bName = b.fighter().getName() != null ? b.fighter().getName() : "";
+                return aName.compareToIgnoreCase(bName);
+            });
+
+            totalElements = scored.size();
+            totalPages = totalElements == 0 ? 0 : (int) Math.ceil((double) totalElements / safeSize);
+            int fromIdx = Math.min(safePage * safeSize, scored.size());
+            int toIdx = Math.min(fromIdx + safeSize, scored.size());
+            pageFighters = new ArrayList<>(toIdx - fromIdx);
+            for (int i = fromIdx; i < toIdx; i++) {
+                pageFighters.add(scored.get(i).fighter());
+            }
+            last = toIdx >= scored.size();
+        }
 
         List<FighterSummaryDto> summaries = new ArrayList<>();
-        for (Fighter fighter : result.getContent()) {
+        for (Fighter fighter : pageFighters) {
             int[] record = computeQuickRecord(fighter.getName());
             summaries.add(FighterSummaryDto.builder()
                     .id(fighter.getId())
@@ -374,13 +420,192 @@ public class FighterService {
 
         return FighterDirectoryPageDto.builder()
                 .content(summaries)
-                .page(result.getNumber())
-                .size(result.getSize())
-                .totalElements(result.getTotalElements())
-                .totalPages(result.getTotalPages())
-                .last(result.isLast())
+                .page(safePage)
+                .size(safeSize)
+                .totalElements(totalElements)
+                .totalPages(totalPages)
+                .last(last)
                 .categories(fighterRepository.findDistinctCategories())
                 .build();
+    }
+
+    private record ScoredFighter(Fighter fighter, int score) {}
+
+    static int scoreSearchMatch(Fighter fighter, String normQ, String compactQ, String[] queryTokens) {
+        if (fighter == null || normQ == null || normQ.isBlank()) return 0;
+        String normName = normalizeName(fighter.getName());
+        if (normName.isBlank()) return 0;
+        String compactName = normName.replace(" ", "");
+        String normNickname = hasText(fighter.getNickname()) ? normalizeName(fighter.getNickname()) : "";
+        String compactNickname = normNickname.replace(" ", "");
+        String normTeam = hasText(fighter.getTeamName()) ? normalizeName(fighter.getTeamName()) : "";
+
+        int bestScore = 0;
+        if (normName.equals(normQ) || compactName.equals(compactQ)) {
+            bestScore = 1000;
+        } else if (!normNickname.isEmpty() && (normNickname.equals(normQ) || compactNickname.equals(compactQ))) {
+            bestScore = 950;
+        } else if (normName.startsWith(normQ) || compactName.startsWith(compactQ)) {
+            bestScore = 900;
+        } else if (normName.contains(normQ) || compactName.contains(compactQ)) {
+            bestScore = 840;
+        } else if (!normNickname.isEmpty() && (normNickname.contains(normQ) || compactNickname.contains(compactQ))) {
+            bestScore = 780;
+        } else if (!normTeam.isEmpty() && normTeam.contains(normQ)) {
+            bestScore = 700;
+        }
+
+        if (bestScore >= 840) {
+            return bestScore;
+        }
+
+        // Token-based matching (order-independent, compound-surname aware, and typo-tolerant)
+        List<String> nameTokens = buildSearchTokens(normName);
+        List<String> allTokens = new ArrayList<>(nameTokens);
+        if (!normNickname.isEmpty()) {
+            allTokens.addAll(buildSearchTokens(normNickname));
+        }
+
+        int totalTokenScore = 0;
+        boolean allMatched = true;
+        boolean allInName = true;
+        for (String qt : queryTokens) {
+            if (qt.isBlank()) continue;
+            int nameTokenScore = bestTokenMatchScore(qt, nameTokens);
+            int tokenScore = nameTokenScore;
+            if (tokenScore == 0 && !normNickname.isEmpty()) {
+                tokenScore = bestTokenMatchScore(qt, allTokens);
+                if (tokenScore > 0) {
+                    allInName = false;
+                }
+            }
+            if (tokenScore == 0) {
+                allMatched = false;
+                break;
+            }
+            totalTokenScore += tokenScore;
+        }
+
+        if (allMatched && queryTokens.length > 0) {
+            int combined = 500 + (totalTokenScore / queryTokens.length) + (allInName ? 20 : 0);
+            bestScore = Math.max(bestScore, combined);
+        }
+
+        // Compact full-name fuzzy match (handles spacing differences + typos, e.g. "dricus duplesis")
+        if (bestScore < 600 && compactQ.length() >= 5) {
+            int maxEdits = maxAllowedEdits(compactQ.length());
+            int dist = damerauLevenshtein(compactQ, compactName, maxEdits);
+            if (dist > maxEdits && compactName.length() > compactQ.length()) {
+                int prefixMax = Math.min(2, maxEdits);
+                int prefixDist = damerauLevenshtein(compactQ, compactName.substring(0, compactQ.length()), prefixMax);
+                if (compactName.length() > compactQ.length() + 1) {
+                    int prefixDistPlus = damerauLevenshtein(compactQ, compactName.substring(0, compactQ.length() + 1), prefixMax);
+                    prefixDist = Math.min(prefixDist, prefixDistPlus);
+                }
+                if (prefixDist <= prefixMax) {
+                    dist = prefixDist;
+                }
+            }
+            if (dist <= maxEdits) {
+                bestScore = Math.max(bestScore, 580 - dist * 50);
+            }
+        }
+
+        return bestScore;
+    }
+
+    private static List<String> buildSearchTokens(String normText) {
+        String[] parts = normText.split(" ");
+        List<String> tokens = new ArrayList<>(parts.length * 2);
+        for (String p : parts) {
+            if (!p.isBlank()) {
+                tokens.add(p);
+            }
+        }
+        // Include adjacent compound pairs so "duplesis" -> "duplessis", "stpierre" -> "stpierre"
+        for (int i = 0; i + 1 < parts.length; i++) {
+            if (!parts[i].isBlank() && !parts[i + 1].isBlank()) {
+                tokens.add(parts[i] + parts[i + 1]);
+            }
+        }
+        return tokens;
+    }
+
+    private static int bestTokenMatchScore(String queryToken, List<String> targetTokens) {
+        int best = 0;
+        int maxEdits = maxAllowedEdits(queryToken.length());
+        for (String tt : targetTokens) {
+            if (tt.equals(queryToken)) {
+                return 120;
+            }
+            if (tt.startsWith(queryToken)) {
+                best = Math.max(best, 100);
+                continue;
+            }
+            if (queryToken.length() >= 3 && tt.contains(queryToken)) {
+                best = Math.max(best, 80);
+                continue;
+            }
+            if (maxEdits > 0) {
+                int dist = damerauLevenshtein(queryToken, tt, maxEdits);
+                if (dist > maxEdits && tt.length() > queryToken.length()
+                        && (queryToken.length() >= 5 || (queryToken.length() == 4 && queryToken.charAt(0) == tt.charAt(0)))) {
+                    int prefixMax = queryToken.length() >= 6 ? 2 : 1;
+                    int prefixDist = damerauLevenshtein(queryToken, tt.substring(0, queryToken.length()), prefixMax);
+                    if (tt.length() > queryToken.length() + 1) {
+                        int prefixDistPlus = damerauLevenshtein(queryToken, tt.substring(0, queryToken.length() + 1), prefixMax);
+                        prefixDist = Math.min(prefixDist, prefixDistPlus);
+                    }
+                    if (prefixDist <= prefixMax) {
+                        dist = prefixDist;
+                    }
+                }
+                if (dist <= maxEdits) {
+                    int fuzzyScore = dist == 1 ? 70 : (dist == 2 ? 45 : 25);
+                    best = Math.max(best, fuzzyScore);
+                }
+            }
+        }
+        return best;
+    }
+
+    private static int maxAllowedEdits(int len) {
+        if (len <= 3) return 0;
+        if (len <= 5) return 1;
+        if (len <= 9) return 2;
+        return 3;
+    }
+
+    static int damerauLevenshtein(String a, String b, int maxDist) {
+        int lenA = a.length();
+        int lenB = b.length();
+        if (Math.abs(lenA - lenB) > maxDist) return maxDist + 1;
+        if (lenA == 0) return lenB;
+        if (lenB == 0) return lenA;
+
+        int[][] dp = new int[lenA + 1][lenB + 1];
+        for (int i = 0; i <= lenA; i++) dp[i][0] = i;
+        for (int j = 0; j <= lenB; j++) dp[0][j] = j;
+
+        for (int i = 1; i <= lenA; i++) {
+            int rowMin = dp[i][0];
+            char ca = a.charAt(i - 1);
+            for (int j = 1; j <= lenB; j++) {
+                char cb = b.charAt(j - 1);
+                int cost = (ca == cb) ? 0 : 1;
+                int val = Math.min(
+                        Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
+                        dp[i - 1][j - 1] + cost
+                );
+                if (i > 1 && j > 1 && ca == b.charAt(j - 2) && a.charAt(i - 2) == cb) {
+                    val = Math.min(val, dp[i - 2][j - 2] + 1);
+                }
+                dp[i][j] = val;
+                if (val < rowMin) rowMin = val;
+            }
+            if (rowMin > maxDist) return maxDist + 1;
+        }
+        return dp[lenA][lenB];
     }
 
     public long countByCategory(String category) {
