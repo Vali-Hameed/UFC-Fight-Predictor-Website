@@ -369,4 +369,61 @@ class EspnLiveScraperServiceTest {
         verify(fallbackRestTemplate, times(1))
                 .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
     }
+
+    @Test
+    void pollLiveEvents_Espn403_UsesTier2ApiSportsWhenAvailableAndSkipsTier3Scraper() {
+        ApiSportsMmaService mockApiSports = mock(ApiSportsMmaService.class);
+        EspnLiveScraperService serviceWithTier2 = new EspnLiveScraperService(
+                eventRepository, fightRepository, espnRestTemplate, fallbackRestTemplate,
+                new ObjectMapper(), resultProcessingService, mockApiSports, "http://scraper-test:8001");
+
+        Event liveEvent = Event.builder()
+                .id(1L)
+                .name("UFC 335")
+                .eventDate(OffsetDateTime.now().minusHours(1))
+                .status("UPCOMING")
+                .build();
+        Fight fight = Fight.builder().id(10L).eventId(1L).fighter1Name("A").fighter2Name("B").status("UPCOMING").build();
+
+        when(eventRepository.findByStatus("UPCOMING")).thenReturn(List.of(liveEvent));
+        when(fightRepository.findByEventIdOrderByFightOrderAsc(1L)).thenReturn(List.of(fight));
+        when(espnRestTemplate.getForObject(anyString(), eq(String.class)))
+                .thenThrow(new RestClientException("403 Forbidden"));
+        when(mockApiSports.isAvailableForLivePolling()).thenReturn(true);
+        when(mockApiSports.pollLiveEvents(anyList())).thenReturn(true);
+
+        serviceWithTier2.pollLiveEvents();
+
+        verify(mockApiSports, times(1)).pollLiveEvents(anyList());
+        verify(fallbackRestTemplate, never()).postForEntity(anyString(), any(), eq(String.class));
+    }
+
+    @Test
+    void pollLiveEvents_Espn403_DropsToTier3ScraperWhenApiSportsReturnsFalse() {
+        ApiSportsMmaService mockApiSports = mock(ApiSportsMmaService.class);
+        EspnLiveScraperService serviceWithTier2 = new EspnLiveScraperService(
+                eventRepository, fightRepository, espnRestTemplate, fallbackRestTemplate,
+                new ObjectMapper(), resultProcessingService, mockApiSports, "http://scraper-test:8001");
+
+        Event liveEvent = Event.builder()
+                .id(1L)
+                .name("UFC 335")
+                .eventDate(OffsetDateTime.now().minusHours(1))
+                .status("UPCOMING")
+                .build();
+        Fight fight = Fight.builder().id(10L).eventId(1L).fighter1Name("A").fighter2Name("B").status("UPCOMING").build();
+
+        when(eventRepository.findByStatus("UPCOMING")).thenReturn(List.of(liveEvent));
+        when(fightRepository.findByEventIdOrderByFightOrderAsc(1L)).thenReturn(List.of(fight));
+        when(espnRestTemplate.getForObject(anyString(), eq(String.class)))
+                .thenThrow(new RestClientException("403 Forbidden"));
+        when(mockApiSports.isAvailableForLivePolling()).thenReturn(true);
+        when(mockApiSports.pollLiveEvents(anyList())).thenReturn(false); // e.g., plan restricted or quota exhausted
+
+        serviceWithTier2.pollLiveEvents();
+
+        verify(mockApiSports, times(1)).pollLiveEvents(anyList());
+        verify(fallbackRestTemplate, times(1))
+                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+    }
 }

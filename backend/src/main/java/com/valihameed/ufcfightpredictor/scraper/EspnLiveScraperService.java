@@ -31,6 +31,7 @@ public class EspnLiveScraperService {
     private final RestTemplate fallbackRestTemplate;
     private final ObjectMapper objectMapper;
     private final com.valihameed.ufcfightpredictor.results.ResultProcessingService resultProcessingService;
+    private final ApiSportsMmaService apiSportsMmaService;
     private final String scraperUrl;
 
     // --- Resilience state ---
@@ -58,8 +59,10 @@ public class EspnLiveScraperService {
             @Qualifier("espnRestTemplate") RestTemplate espnRestTemplate,
             ObjectMapper objectMapper,
             com.valihameed.ufcfightpredictor.results.ResultProcessingService resultProcessingService,
+            ApiSportsMmaService apiSportsMmaService,
             @Value("${scraper.url:http://localhost:8001}") String scraperUrl) {
-        this(eventRepository, fightRepository, espnRestTemplate, new RestTemplate(), objectMapper, resultProcessingService, scraperUrl);
+        this(eventRepository, fightRepository, espnRestTemplate, new RestTemplate(), objectMapper,
+                resultProcessingService, apiSportsMmaService, scraperUrl);
     }
 
     public EspnLiveScraperService(
@@ -68,7 +71,8 @@ public class EspnLiveScraperService {
             RestTemplate espnRestTemplate,
             ObjectMapper objectMapper,
             com.valihameed.ufcfightpredictor.results.ResultProcessingService resultProcessingService) {
-        this(eventRepository, fightRepository, espnRestTemplate, new RestTemplate(), objectMapper, resultProcessingService, "http://localhost:8001");
+        this(eventRepository, fightRepository, espnRestTemplate, new RestTemplate(), objectMapper,
+                resultProcessingService, null, "http://localhost:8001");
     }
 
     EspnLiveScraperService(
@@ -79,12 +83,26 @@ public class EspnLiveScraperService {
             ObjectMapper objectMapper,
             com.valihameed.ufcfightpredictor.results.ResultProcessingService resultProcessingService,
             String scraperUrl) {
+        this(eventRepository, fightRepository, espnRestTemplate, fallbackRestTemplate, objectMapper,
+                resultProcessingService, null, scraperUrl);
+    }
+
+    EspnLiveScraperService(
+            EventRepository eventRepository,
+            FightRepository fightRepository,
+            RestTemplate espnRestTemplate,
+            RestTemplate fallbackRestTemplate,
+            ObjectMapper objectMapper,
+            com.valihameed.ufcfightpredictor.results.ResultProcessingService resultProcessingService,
+            ApiSportsMmaService apiSportsMmaService,
+            String scraperUrl) {
         this.eventRepository = eventRepository;
         this.fightRepository = fightRepository;
         this.espnRestTemplate = espnRestTemplate;
         this.fallbackRestTemplate = fallbackRestTemplate;
         this.objectMapper = objectMapper;
         this.resultProcessingService = resultProcessingService;
+        this.apiSportsMmaService = apiSportsMmaService;
         this.scraperUrl = scraperUrl;
     }
 
@@ -105,7 +123,7 @@ public class EspnLiveScraperService {
 
         // --- Circuit breaker check ---
         if (circuitBreakerOpenUntilMs > 0 && now < circuitBreakerOpenUntilMs) {
-            triggerScraperLiveFallback(liveEvents, now);
+            handleLiveFallback(liveEvents, now);
             return;
         }
         if (circuitBreakerOpenUntilMs > 0 && now >= circuitBreakerOpenUntilMs) {
@@ -115,7 +133,7 @@ public class EspnLiveScraperService {
 
         // --- Backoff check ---
         if (now < nextAllowedPollEpochMs) {
-            triggerScraperLiveFallback(liveEvents, now);
+            handleLiveFallback(liveEvents, now);
             return;
         }
 
@@ -127,7 +145,7 @@ public class EspnLiveScraperService {
             // --- Response validation ---
             if (response == null || response.isBlank()) {
                 handleFailure("ESPN returned null/empty response");
-                triggerScraperLiveFallback(liveEvents, now);
+                handleLiveFallback(liveEvents, now);
                 return;
             }
             String trimmed = response.trim();
@@ -135,14 +153,14 @@ public class EspnLiveScraperService {
                 // Likely an HTML error page (Akamai block, etc.)
                 handleFailure("ESPN returned non-JSON response (likely blocked): " +
                         trimmed.substring(0, Math.min(200, trimmed.length())));
-                triggerScraperLiveFallback(liveEvents, now);
+                handleLiveFallback(liveEvents, now);
                 return;
             }
 
             JsonNode root = objectMapper.readTree(response);
             if (!root.has("events")) {
                 handleFailure("ESPN JSON response missing 'events' key");
-                triggerScraperLiveFallback(liveEvents, now);
+                handleLiveFallback(liveEvents, now);
                 return;
             }
 
@@ -161,7 +179,7 @@ public class EspnLiveScraperService {
 
         } catch (Exception e) {
             handleFailure("Error polling ESPN live events: " + e.getMessage());
-            triggerScraperLiveFallback(liveEvents, now);
+            handleLiveFallback(liveEvents, now);
         }
     }
 
@@ -206,6 +224,20 @@ public class EspnLiveScraperService {
                 }
             });
         }
+    }
+
+    /**
+     * Tier-2 -> Tier-3 fallback chain when ESPN is unavailable:
+     * 1) Try API-Sports MMA (5-min throttle, quota >= 10)
+     * 2) If API-Sports is disabled, plan-blocked, low-quota, or fails, fall back to ufc-scraper /trigger/live (2-min throttle)
+     */
+    private void handleLiveFallback(List<Event> liveEvents, long now) {
+        if (apiSportsMmaService != null && apiSportsMmaService.isAvailableForLivePolling()) {
+            if (apiSportsMmaService.pollLiveEvents(liveEvents)) {
+                return;
+            }
+        }
+        triggerScraperLiveFallback(liveEvents, now);
     }
 
     private void triggerScraperLiveFallback(List<Event> liveEvents, long now) {

@@ -1,0 +1,697 @@
+package com.valihameed.ufcfightpredictor.scraper;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.valihameed.ufcfightpredictor.models.Event;
+import com.valihameed.ufcfightpredictor.models.Fight;
+import com.valihameed.ufcfightpredictor.repository.EventRepository;
+import com.valihameed.ufcfightpredictor.repository.FightRepository;
+import com.valihameed.ufcfightpredictor.results.ResultProcessingService;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.*;
+
+@Slf4j
+@Service
+public class ApiSportsMmaService {
+
+    private static final int MAX_DAILY_ENRICH_EVENTS = 3;
+    private static final int ENRICH_LOOKAHEAD_DAYS = 14;
+
+    private final EventRepository eventRepository;
+    private final FightRepository fightRepository;
+    private final RestTemplate apiSportsRestTemplate;
+    private final ObjectMapper objectMapper;
+    private final ResultProcessingService resultProcessingService;
+
+    private final boolean enabled;
+    private final String apiKey;
+    private final String baseUrl;
+    private final int minRemainingQuota;
+    private final long livePollIntervalMs;
+
+    // --- Quota & resilience state (auto-resets at 00:00 UTC) ---
+    private LocalDate quotaDateUtc = LocalDate.now(ZoneOffset.UTC);
+    private Integer requestsLimit;
+    private Integer requestsRemaining;
+    private Integer requestsCurrent;
+    private String planName;
+    private boolean planBlocked = false;
+    private String lastError;
+    private long lastLivePollSuccessEpochMs = 0;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ApiSportsStatusDto {
+        private boolean enabled;
+        private boolean configured;
+        private String planName;
+        private Integer requestsCurrent;
+        private Integer requestsLimit;
+        private Integer requestsRemaining;
+        private int minRemainingQuota;
+        private boolean planBlocked;
+        private String lastError;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class EnrichResultDto {
+        private int eventsChecked;
+        private int fightsUpdated;
+        private Integer requestsRemaining;
+        private boolean planBlocked;
+        private String lastError;
+    }
+
+    @Autowired
+    public ApiSportsMmaService(
+            EventRepository eventRepository,
+            FightRepository fightRepository,
+            @Qualifier("apiSportsRestTemplate") RestTemplate apiSportsRestTemplate,
+            ObjectMapper objectMapper,
+            ResultProcessingService resultProcessingService,
+            @Value("${api-sports.enabled:false}") boolean enabled,
+            @Value("${api-sports.api-key:}") String apiKey,
+            @Value("${api-sports.base-url:https://v1.mma.api-sports.io}") String baseUrl,
+            @Value("${api-sports.min-remaining-quota:10}") int minRemainingQuota,
+            @Value("${api-sports.live-poll-interval-ms:300000}") long livePollIntervalMs) {
+        this.eventRepository = eventRepository;
+        this.fightRepository = fightRepository;
+        this.apiSportsRestTemplate = apiSportsRestTemplate;
+        this.objectMapper = objectMapper;
+        this.resultProcessingService = resultProcessingService;
+        this.enabled = enabled;
+        this.apiKey = apiKey != null ? apiKey.trim() : "";
+        this.baseUrl = baseUrl != null ? baseUrl.replaceAll("/+$", "") : "https://v1.mma.api-sports.io";
+        this.minRemainingQuota = minRemainingQuota;
+        this.livePollIntervalMs = livePollIntervalMs;
+    }
+
+    private void resetDailyStateIfNewUtcDay() {
+        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        if (!todayUtc.equals(quotaDateUtc)) {
+            quotaDateUtc = todayUtc;
+            requestsRemaining = null;
+            requestsCurrent = null;
+            planBlocked = false;
+            lastError = null;
+            lastLivePollSuccessEpochMs = 0;
+        }
+    }
+
+    public boolean isConfigured() {
+        return !apiKey.isBlank();
+    }
+
+    public boolean isAvailableForLivePolling() {
+        resetDailyStateIfNewUtcDay();
+        if (!enabled || !isConfigured() || planBlocked) {
+            return false;
+        }
+        return requestsRemaining == null || requestsRemaining >= minRemainingQuota;
+    }
+
+    /**
+     * Checks API-Sports account status & quota via GET /status (does NOT count toward daily 100-req quota).
+     */
+    public ApiSportsStatusDto getStatus() {
+        resetDailyStateIfNewUtcDay();
+        if (isConfigured()) {
+            try {
+                ResponseEntity<String> resp = apiSportsRestTemplate.getForEntity(baseUrl + "/status", String.class);
+                updateQuotaFromHeaders(resp.getHeaders());
+                if (resp.getBody() != null && !resp.getBody().isBlank()) {
+                    JsonNode root = objectMapper.readTree(resp.getBody());
+                    JsonNode responseNode = root.path("response");
+                    JsonNode sub = responseNode.path("subscription");
+                    if (!sub.isMissingNode() && !sub.isNull()) {
+                        String p = sub.path("plan").asText("");
+                        if (!p.isBlank()) {
+                            planName = p;
+                        }
+                    }
+                    JsonNode req = responseNode.path("requests");
+                    if (!req.isMissingNode() && !req.isNull()) {
+                        if (req.has("current") && !req.get("current").isNull()) {
+                            requestsCurrent = req.get("current").asInt();
+                        }
+                        if (req.has("limit_day") && !req.get("limit_day").isNull()) {
+                            requestsLimit = req.get("limit_day").asInt();
+                        }
+                        if (requestsLimit != null && requestsCurrent != null) {
+                            requestsRemaining = Math.max(0, requestsLimit - requestsCurrent);
+                        }
+                    }
+                    checkAndRecordApiErrors(root);
+                }
+            } catch (Exception e) {
+                lastError = "Status check failed: " + e.getMessage();
+                log.warn("API-Sports /status check failed: {}", e.getMessage());
+            }
+        }
+
+        return ApiSportsStatusDto.builder()
+                .enabled(enabled)
+                .configured(isConfigured())
+                .planName(planName)
+                .requestsCurrent(requestsCurrent)
+                .requestsLimit(requestsLimit)
+                .requestsRemaining(requestsRemaining)
+                .minRemainingQuota(minRemainingQuota)
+                .planBlocked(planBlocked)
+                .lastError(lastError)
+                .build();
+    }
+
+    /**
+     * Tier-2 live event poller called by EspnLiveScraperService when ESPN is unavailable.
+     *
+     * @return true if API-Sports handled the live poll (or is within its 5-minute throttle window after a successful poll);
+     *         false if unavailable, quota-exhausted, plan-restricted, or failed — signalling caller to fall back to Tier 3.
+     */
+    public boolean pollLiveEvents(List<Event> liveEvents) {
+        resetDailyStateIfNewUtcDay();
+        if (!isAvailableForLivePolling() || liveEvents == null || liveEvents.isEmpty()) {
+            return false;
+        }
+
+        long now = System.currentTimeMillis();
+        if (lastLivePollSuccessEpochMs > 0 && (now - lastLivePollSuccessEpochMs) < livePollIntervalMs) {
+            return true; // Still inside 5-min throttle window after a healthy API-Sports poll
+        }
+
+        // Collect unique UTC dates for all live events (include today UTC if event spans UTC midnight)
+        Set<LocalDate> datesToQuery = new LinkedHashSet<>();
+        OffsetDateTime nowUtc = OffsetDateTime.now(ZoneOffset.UTC);
+        for (Event ev : liveEvents) {
+            if (ev.getEventDate() != null) {
+                LocalDate startDate = ev.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
+                datesToQuery.add(startDate);
+                LocalDate todayUtc = nowUtc.toLocalDate();
+                if (todayUtc.isAfter(startDate) && Duration.between(ev.getEventDate(), nowUtc).toHours() <= 14) {
+                    datesToQuery.add(todayUtc);
+                }
+            }
+        }
+        if (datesToQuery.isEmpty()) {
+            datesToQuery.add(nowUtc.toLocalDate());
+        }
+
+        List<JsonNode> allApiFights = new ArrayList<>();
+        for (LocalDate date : datesToQuery) {
+            if (!isAvailableForLivePolling()) {
+                return false;
+            }
+            JsonNode root = fetchJson("/fights?date=" + date);
+            if (root == null) {
+                return false;
+            }
+            JsonNode respArray = root.path("response");
+            if (respArray.isArray()) {
+                for (JsonNode fNode : respArray) {
+                    allApiFights.add(fNode);
+                }
+            }
+        }
+
+        // Match & update fights across all live events, collecting newly finished fight IDs for 1 batched /fights/results call
+        Map<Long, Fight> newlyFinishedByApiId = new LinkedHashMap<>();
+        Map<Long, String> newlyFinishedWinners = new HashMap<>();
+        Map<Long, JsonNode> newlyFinishedNodes = new HashMap<>();
+
+        for (Event liveEvent : liveEvents) {
+            List<Fight> dbFights = fightRepository.findByEventIdOrderByFightOrderAsc(liveEvent.getId());
+            boolean anyUpdated = false;
+
+            for (JsonNode apiFight : allApiFights) {
+                JsonNode fightersNode = apiFight.path("fighters");
+                String firstName = fightersNode.path("first").path("name").asText("");
+                String secondName = fightersNode.path("second").path("name").asText("");
+                if (firstName.isBlank() || secondName.isBlank()) continue;
+
+                Fight matched = ScraperUtils.fuzzyMatchFight(dbFights, firstName, secondName);
+                if (matched == null) continue;
+
+                long apiFightId = apiFight.path("id").asLong(0L);
+                if (apiFightId > 0) {
+                    matched.setApiSportsFightId(apiFightId);
+                }
+
+                applyFighterImages(matched, fightersNode);
+
+                String shortStatus = apiFight.path("status").path("short").asText("").toUpperCase(Locale.ROOT);
+                switch (shortStatus) {
+                    case "NS" -> matched.setLiveStatus("STATUS_SCHEDULED");
+                    case "IN", "LIVE" -> matched.setLiveStatus("STATUS_IN_PROGRESS");
+                    case "FT" -> matched.setLiveStatus("STATUS_FINAL");
+                    case "CANC", "CAN", "PST" -> {
+                        matched.setLiveStatus("STATUS_CANCELED");
+                        if (!"CANCELED".equals(matched.getStatus()) && !"COMPLETED".equals(matched.getStatus())) {
+                            matched.setStatus("CANCELED");
+                            matched.setResultWinner("Canceled");
+                            matched.setResultMethod("Canceled");
+                            fightRepository.save(matched);
+                            safeProcessResult(matched.getId());
+                        }
+                    }
+                    default -> {
+                        if (!shortStatus.isBlank()) {
+                            matched.setLiveStatus(shortStatus);
+                        }
+                    }
+                }
+
+                if ("FT".equals(shortStatus)
+                        && !"COMPLETED".equals(matched.getStatus())
+                        && !"CANCELED".equals(matched.getStatus())) {
+                    String winnerName = extractWinnerName(apiFight, matched);
+                    if (apiFightId > 0) {
+                        newlyFinishedByApiId.put(apiFightId, matched);
+                        if (winnerName != null) {
+                            newlyFinishedWinners.put(apiFightId, winnerName);
+                        }
+                        newlyFinishedNodes.put(apiFightId, apiFight);
+                    } else if (winnerName != null) {
+                        applyInlineFinishAndComplete(matched, winnerName, apiFight);
+                    }
+                }
+
+                anyUpdated = true;
+            }
+
+            if (anyUpdated) {
+                fightRepository.saveAll(dbFights);
+            }
+        }
+
+        // Batched /fights/results?ids=... call ONLY when 1+ bouts newly finished
+        if (!newlyFinishedByApiId.isEmpty()) {
+            Map<Long, JsonNode> resultsByFightId = fetchBatchedResults(newlyFinishedByApiId.keySet());
+            for (Map.Entry<Long, Fight> entry : newlyFinishedByApiId.entrySet()) {
+                Long apiId = entry.getKey();
+                Fight fight = entry.getValue();
+                JsonNode resNode = resultsByFightId.get(apiId);
+                String winner = newlyFinishedWinners.get(apiId);
+                JsonNode fightNode = newlyFinishedNodes.get(apiId);
+
+                if (resNode != null) {
+                    applyBatchedResultAndComplete(fight, winner, resNode);
+                } else {
+                    applyInlineFinishAndComplete(fight, winner, fightNode);
+                }
+            }
+        }
+
+        // Mark any live event COMPLETED if all fights are now resolved
+        for (Event liveEvent : liveEvents) {
+            List<Fight> refreshedFights = fightRepository.findByEventIdOrderByFightOrderAsc(liveEvent.getId());
+            boolean allResolved = !refreshedFights.isEmpty() && refreshedFights.stream()
+                    .allMatch(f -> "COMPLETED".equals(f.getStatus()) || "CANCELED".equals(f.getStatus()));
+            if (allResolved && !"COMPLETED".equals(liveEvent.getStatus())) {
+                liveEvent.setStatus("COMPLETED");
+                eventRepository.save(liveEvent);
+                log.info("API-Sports marked event '{}' as COMPLETED after all fights resolved.", liveEvent.getName());
+            }
+        }
+
+        lastLivePollSuccessEpochMs = now;
+        lastError = null;
+        return true;
+    }
+
+    /**
+     * Lightweight daily pre-fight enrichment (runs 02:30 UTC) — populates fighter headshots & API-Sports IDs
+     * for up to 3 upcoming events missing photos within the next 14 days (~1-3 requests/day).
+     */
+    @Scheduled(cron = "0 30 2 * * *")
+    public void scheduledEnrichUpcomingEvents() {
+        if (!enabled || !isConfigured()) {
+            return;
+        }
+        resetDailyStateIfNewUtcDay();
+        if (planBlocked || (requestsRemaining != null && requestsRemaining < Math.max(minRemainingQuota + 10, 20))) {
+            return;
+        }
+        enrichUpcomingEvents();
+    }
+
+    public EnrichResultDto enrichUpcomingEvents() {
+        resetDailyStateIfNewUtcDay();
+        if (!isConfigured()) {
+            return EnrichResultDto.builder()
+                    .eventsChecked(0)
+                    .fightsUpdated(0)
+                    .requestsRemaining(requestsRemaining)
+                    .planBlocked(planBlocked)
+                    .lastError("API_SPORTS_KEY is not configured.")
+                    .build();
+        }
+        if (planBlocked) {
+            return EnrichResultDto.builder()
+                    .eventsChecked(0)
+                    .fightsUpdated(0)
+                    .requestsRemaining(requestsRemaining)
+                    .planBlocked(true)
+                    .lastError(lastError)
+                    .build();
+        }
+        if (requestsRemaining != null && requestsRemaining < minRemainingQuota) {
+            return EnrichResultDto.builder()
+                    .eventsChecked(0)
+                    .fightsUpdated(0)
+                    .requestsRemaining(requestsRemaining)
+                    .planBlocked(false)
+                    .lastError("Remaining daily quota (" + requestsRemaining + ") is below safety buffer (" + minRemainingQuota + ").")
+                    .build();
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime cutoff = now.plusDays(ENRICH_LOOKAHEAD_DAYS);
+
+        List<Event> upcoming = eventRepository.findByStatus("UPCOMING");
+        upcoming.sort(Comparator.comparing(e -> e.getEventDate() != null ? e.getEventDate() : OffsetDateTime.MAX));
+
+        int eventsChecked = 0;
+        int fightsUpdated = 0;
+        Set<LocalDate> queriedDates = new HashSet<>();
+
+        for (Event event : upcoming) {
+            if (eventsChecked >= MAX_DAILY_ENRICH_EVENTS) break;
+            if (event.getEventDate() == null) continue;
+            if (event.getEventDate().isBefore(now.minusHours(12)) || event.getEventDate().isAfter(cutoff)) continue;
+
+            List<Fight> dbFights = fightRepository.findByEventIdOrderByFightOrderAsc(event.getId());
+            boolean needsEnrichment = dbFights.stream()
+                    .anyMatch(f -> !"CANCELED".equals(f.getStatus())
+                            && (f.getFighter1ImageUrl() == null || f.getFighter2ImageUrl() == null || f.getApiSportsFightId() == null));
+            if (!needsEnrichment) continue;
+
+            LocalDate dateUtc = event.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
+            if (!queriedDates.add(dateUtc)) continue;
+
+            if (requestsRemaining != null && requestsRemaining < minRemainingQuota) {
+                break;
+            }
+
+            eventsChecked++;
+            JsonNode root = fetchJson("/fights?date=" + dateUtc);
+            if (root == null) {
+                break;
+            }
+
+            JsonNode respArray = root.path("response");
+            if (!respArray.isArray()) continue;
+
+            boolean eventFightsChanged = false;
+            for (JsonNode apiFight : respArray) {
+                JsonNode fightersNode = apiFight.path("fighters");
+                String firstName = fightersNode.path("first").path("name").asText("");
+                String secondName = fightersNode.path("second").path("name").asText("");
+                if (firstName.isBlank() || secondName.isBlank()) continue;
+
+                Fight matched = ScraperUtils.fuzzyMatchFight(dbFights, firstName, secondName);
+                if (matched == null) continue;
+
+                boolean changed = false;
+                long apiFightId = apiFight.path("id").asLong(0L);
+                if (apiFightId > 0 && !Long.valueOf(apiFightId).equals(matched.getApiSportsFightId())) {
+                    matched.setApiSportsFightId(apiFightId);
+                    changed = true;
+                }
+                if (applyFighterImages(matched, fightersNode)) {
+                    changed = true;
+                }
+                if (changed) {
+                    fightsUpdated++;
+                    eventFightsChanged = true;
+                }
+            }
+            if (eventFightsChanged) {
+                fightRepository.saveAll(dbFights);
+            }
+        }
+
+        return EnrichResultDto.builder()
+                .eventsChecked(eventsChecked)
+                .fightsUpdated(fightsUpdated)
+                .requestsRemaining(requestsRemaining)
+                .planBlocked(planBlocked)
+                .lastError(lastError)
+                .build();
+    }
+
+    private JsonNode fetchJson(String pathAndQuery) {
+        try {
+            ResponseEntity<String> resp = apiSportsRestTemplate.getForEntity(baseUrl + pathAndQuery, String.class);
+            updateQuotaFromHeaders(resp.getHeaders());
+            String body = resp.getBody();
+            if (body == null || body.isBlank()) {
+                lastError = "Empty response from API-Sports for " + pathAndQuery;
+                return null;
+            }
+            JsonNode root = objectMapper.readTree(body);
+            if (checkAndRecordApiErrors(root)) {
+                return null;
+            }
+            return root;
+        } catch (Exception e) {
+            lastError = "Request to " + pathAndQuery + " failed: " + e.getMessage();
+            log.warn("API-Sports request failed for {}: {}", pathAndQuery, e.getMessage());
+            return null;
+        }
+    }
+
+    private Map<Long, JsonNode> fetchBatchedResults(Set<Long> apiFightIds) {
+        Map<Long, JsonNode> map = new HashMap<>();
+        if (apiFightIds.isEmpty() || !isAvailableForLivePolling()) {
+            return map;
+        }
+        String idsParam = String.join("-", apiFightIds.stream().map(String::valueOf).toList());
+        JsonNode root = fetchJson("/fights/results?ids=" + idsParam);
+        if (root == null) {
+            return map;
+        }
+        JsonNode respArray = root.path("response");
+        if (respArray.isArray()) {
+            for (JsonNode item : respArray) {
+                long fightId = item.path("fight").path("id").asLong(0L);
+                if (fightId > 0) {
+                    map.put(fightId, item);
+                }
+            }
+        }
+        return map;
+    }
+
+    private void updateQuotaFromHeaders(HttpHeaders headers) {
+        if (headers == null) return;
+        String rem = headers.getFirst("x-ratelimit-requests-remaining");
+        if (rem != null && !rem.isBlank()) {
+            try {
+                requestsRemaining = Integer.parseInt(rem.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        String lim = headers.getFirst("x-ratelimit-requests-limit");
+        if (lim != null && !lim.isBlank()) {
+            try {
+                requestsLimit = Integer.parseInt(lim.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (requestsLimit != null && requestsRemaining != null) {
+            requestsCurrent = Math.max(0, requestsLimit - requestsRemaining);
+        }
+    }
+
+    private boolean checkAndRecordApiErrors(JsonNode root) {
+        JsonNode errors = root.path("errors");
+        if (errors.isMissingNode() || errors.isNull()) return false;
+        if (errors.isArray() && errors.isEmpty()) return false;
+        if (errors.isObject() && errors.isEmpty()) return false;
+
+        String errorText = errors.toString();
+        lastError = errorText;
+        String lower = errorText.toLowerCase(Locale.ROOT);
+        if (lower.contains("free plan") || lower.contains("do not have access") || errors.has("plan")) {
+            planBlocked = true;
+            log.warn("API-Sports plan restriction detected: {}", errorText);
+        } else {
+            log.warn("API-Sports returned errors: {}", errorText);
+        }
+        return true;
+    }
+
+    private boolean applyFighterImages(Fight fight, JsonNode fightersNode) {
+        String firstName = fightersNode.path("first").path("name").asText("");
+        String secondName = fightersNode.path("second").path("name").asText("");
+        String firstLogo = cleanLogoUrl(fightersNode.path("first").path("logo").asText(""));
+        String secondLogo = cleanLogoUrl(fightersNode.path("second").path("logo").asText(""));
+
+        String f1Img = null;
+        String f2Img = null;
+        if (ScraperUtils.isMatch(fight.getFighter1Name(), firstName)) {
+            f1Img = firstLogo;
+            f2Img = secondLogo;
+        } else if (ScraperUtils.isMatch(fight.getFighter1Name(), secondName)) {
+            f1Img = secondLogo;
+            f2Img = firstLogo;
+        }
+
+        boolean changed = false;
+        if (f1Img != null && !f1Img.equals(fight.getFighter1ImageUrl())) {
+            fight.setFighter1ImageUrl(f1Img);
+            changed = true;
+        }
+        if (f2Img != null && !f2Img.equals(fight.getFighter2ImageUrl())) {
+            fight.setFighter2ImageUrl(f2Img);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private String cleanLogoUrl(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        return (trimmed.startsWith("http://") || trimmed.startsWith("https://")) ? trimmed : null;
+    }
+
+    private String extractWinnerName(JsonNode apiFight, Fight dbFight) {
+        JsonNode fighters = apiFight.path("fighters");
+        JsonNode first = fighters.path("first");
+        JsonNode second = fighters.path("second");
+
+        String rawWinner = null;
+        if (first.path("winner").asBoolean(false)) {
+            rawWinner = first.path("name").asText(null);
+        } else if (second.path("winner").asBoolean(false)) {
+            rawWinner = second.path("name").asText(null);
+        } else if (!apiFight.path("winner").path("name").asText("").isBlank()) {
+            rawWinner = apiFight.path("winner").path("name").asText();
+        }
+
+        if (rawWinner == null || rawWinner.isBlank()) {
+            return null;
+        }
+        if (ScraperUtils.isMatch(dbFight.getFighter1Name(), rawWinner)) {
+            return dbFight.getFighter1Name();
+        }
+        if (ScraperUtils.isMatch(dbFight.getFighter2Name(), rawWinner)) {
+            return dbFight.getFighter2Name();
+        }
+        return rawWinner;
+    }
+
+    private void applyBatchedResultAndComplete(Fight fight, String winnerName, JsonNode resNode) {
+        String wonType = resNode.path("won_type").asText("");
+        String method = normalizeMethod(wonType);
+        String detail = firstNonBlank(resNode.path("sub_type").asText(""), resNode.path("ko_type").asText(""));
+        int round = resNode.path("round").asInt(0);
+        String minute = resNode.path("minute").asText("");
+
+        JsonNode scoreArray = resNode.path("score");
+        String scorecard = null;
+        if (scoreArray.isArray() && !scoreArray.isEmpty()) {
+            List<String> cards = new ArrayList<>();
+            for (JsonNode s : scoreArray) {
+                String txt = s.asText("").trim();
+                if (!txt.isBlank()) cards.add(txt);
+            }
+            if (!cards.isEmpty()) {
+                scorecard = String.join(", ", cards);
+            }
+        }
+
+        String resolvedWinner = resolveWinnerOrDraw(winnerName, wonType);
+        if (resolvedWinner == null) {
+            return;
+        }
+
+        fight.setResultWinner(resolvedWinner);
+        fight.setResultMethod(method);
+        if (detail != null) fight.setResultMethodDetail(detail);
+        if (round > 0) fight.setResultRound(round);
+        if (!minute.isBlank()) fight.setResultTime(minute);
+        if (scorecard != null) fight.setResultScorecard(scorecard);
+        fight.setStatus("COMPLETED");
+        fightRepository.save(fight);
+        safeProcessResult(fight.getId());
+    }
+
+    private void applyInlineFinishAndComplete(Fight fight, String winnerName, JsonNode fightNode) {
+        JsonNode details = fightNode != null ? fightNode.path("details") : null;
+        String rawMethod = details != null ? details.path("method").asText("") : "";
+        String method = normalizeMethod(rawMethod);
+        String detail = details != null ? firstNonBlank(details.path("details").asText(""), null) : null;
+        int round = details != null ? details.path("round").asInt(0) : 0;
+        String timeStr = details != null ? details.path("time").asText("") : "";
+
+        String resolvedWinner = resolveWinnerOrDraw(winnerName, rawMethod);
+        if (resolvedWinner == null) {
+            return;
+        }
+
+        fight.setResultWinner(resolvedWinner);
+        if (!method.isBlank()) fight.setResultMethod(method);
+        if (detail != null) fight.setResultMethodDetail(detail);
+        if (round > 0) fight.setResultRound(round);
+        if (!timeStr.isBlank()) fight.setResultTime(timeStr);
+        fight.setStatus("COMPLETED");
+        fightRepository.save(fight);
+        safeProcessResult(fight.getId());
+    }
+
+    private String resolveWinnerOrDraw(String winnerName, String wonType) {
+        if (winnerName != null && !winnerName.isBlank()) return winnerName;
+        String lower = wonType != null ? wonType.toLowerCase(Locale.ROOT) : "";
+        if (lower.contains("no contest") || lower.equals("nc")) return "No Contest";
+        if (lower.contains("draw")) return "Draw";
+        return null;
+    }
+
+    private String normalizeMethod(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (upper.equals("KO") || upper.equals("TKO") || upper.contains("KO")) return "KO/TKO";
+        if (upper.equals("SUB") || upper.contains("SUB")) return "Submission";
+        if (upper.equals("POINTS") || upper.contains("DEC")) return "Decision";
+        if (upper.contains("DRAW")) return "Draw";
+        if (upper.equals("NC") || upper.contains("NO CONTEST")) return "No Contest";
+        return raw.trim();
+    }
+
+    private String firstNonBlank(String a, String b) {
+        if (a != null && !a.isBlank() && !"null".equalsIgnoreCase(a.trim())) return a.trim();
+        if (b != null && !b.isBlank() && !"null".equalsIgnoreCase(b.trim())) return b.trim();
+        return null;
+    }
+
+    private void safeProcessResult(Long fightId) {
+        try {
+            resultProcessingService.processFightResult(fightId);
+        } catch (Exception ex) {
+            log.error("Failed to process results for fight {} via API-Sports: {}", fightId, ex.getMessage());
+        }
+    }
+}

@@ -19,6 +19,40 @@ const methodOptions = ["Any Method", "KO/TKO", "Submission", "Decision"];
 /** Minimum ms between actual network submissions */
 const SUBMIT_COOLDOWN_MS = 2000;
 
+function getFighterInitials(name: string | null | undefined): string {
+  if (!name) return "?";
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function FighterAvatar({ name, imageUrl }: { name: string | null | undefined; imageUrl?: string | null }) {
+  const [failed, setFailed] = useState(false);
+
+  if (!imageUrl || failed) {
+    return (
+      <div
+        aria-label={name ?? "Fighter"}
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-xs font-bold text-white/80"
+      >
+        {getFighterInitials(name)}
+      </div>
+    );
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={imageUrl}
+      alt={name ?? "Fighter"}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="h-10 w-10 shrink-0 rounded-full border border-white/15 bg-black/40 object-cover object-top"
+    />
+  );
+}
+
 export function PredictionCard({ fight, mlPrediction, communityVote, isEventStarted = false, isArchived = false }: PredictionCardProps) {
   const { token, user, refreshUser } = useAuth();
   const router = useRouter();
@@ -162,10 +196,18 @@ export function PredictionCard({ fight, mlPrediction, communityVote, isEventStar
               </span>
             )}
           </div>
-          <h3 className={`mt-2 text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
-            {fight.fighter1Name} vs {fight.fighter2Name}
-            {fight.status === "CANCELED" && <span className="ml-2 inline-block rounded-full bg-red-500/20 px-2 py-0.5 text-xs font-bold uppercase tracking-widest text-red-400 no-underline align-middle">Canceled</span>}
-          </h3>
+          <div className="mt-2 flex items-center gap-3">
+            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && (
+              <FighterAvatar name={fight.fighter1Name} imageUrl={fight.fighter1ImageUrl} />
+            )}
+            <h3 className={`text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
+              {fight.fighter1Name} vs {fight.fighter2Name}
+              {fight.status === "CANCELED" && <span className="ml-2 inline-block rounded-full bg-red-500/20 px-2 py-0.5 text-xs font-bold uppercase tracking-widest text-red-400 no-underline align-middle">Canceled</span>}
+            </h3>
+            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && (
+              <FighterAvatar name={fight.fighter2Name} imageUrl={fight.fighter2ImageUrl} />
+            )}
+          </div>
           <p className="mt-1 text-sm text-white/55">
             Status: {fight.liveStatus && fight.status !== "COMPLETED" ? fight.liveStatus.replace("STATUS_", "").replace(/_/g, " ").replace("SCHEDULED", "UPCOMING").replace(/ \d+$/, "") : (fight.status ?? "UNKNOWN")}
           </p>
@@ -187,9 +229,23 @@ export function PredictionCard({ fight, mlPrediction, communityVote, isEventStar
         </div>
         <div className="rounded-2xl border border-white/10 bg-bg/70 p-4 text-sm text-white/70">
           {fight.status === "COMPLETED"
-            ? (["Canceled", "Draw", "No Contest", "Canceled/No Contest"].includes(fight.resultWinner || "") 
-                ? `Result: ${fight.resultWinner}` 
-                : `Result: ${fight.resultWinner ?? "TBD"}${fight.resultMethod ? ` by ${fight.resultMethod}` : ''}${fight.resultRound ? ` (Round ${fight.resultRound})` : ''}`)
+            ? (["Canceled", "Draw", "No Contest", "Canceled/No Contest"].includes(fight.resultWinner || "")
+                ? `Result: ${fight.resultWinner}`
+                : (
+                  <>
+                    <div>
+                      Result: {fight.resultWinner ?? "TBD"}
+                      {fight.resultMethod ? ` by ${fight.resultMethod}` : ""}
+                      {fight.resultMethodDetail ? ` (${fight.resultMethodDetail})` : ""}
+                      {fight.resultRound ? ` (Round ${fight.resultRound})` : ""}
+                    </div>
+                    {fight.resultScorecard && (
+                      <div className="mt-1 text-xs text-white/50">
+                        Scorecards: {fight.resultScorecard}
+                      </div>
+                    )}
+                  </>
+                ))
             : fight.status === "CANCELED"
             ? "Result: Canceled/Draw"
             : "Predictions can be submitted until the event is live."}

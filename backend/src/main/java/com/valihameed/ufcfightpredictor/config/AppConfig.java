@@ -1,5 +1,6 @@
 package com.valihameed.ufcfightpredictor.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -36,6 +37,28 @@ public class AppConfig {
                 .connectTimeout(Duration.ofSeconds(5))
                 .readTimeout(Duration.ofSeconds(10))
                 .interceptors(List.of(headerInterceptor))
+                .build();
+    }
+
+    /**
+     * Dedicated RestTemplate for API-Sports MMA (v1.mma.api-sports.io).
+     * Sends only the required x-apisports-key header, since API-Sports rejects unauthorized custom headers.
+     */
+    @Bean("apiSportsRestTemplate")
+    public RestTemplate apiSportsRestTemplate(
+            RestTemplateBuilder builder,
+            @Value("${api-sports.api-key:}") String apiKey) {
+        ClientHttpRequestInterceptor keyInterceptor = (request, body, execution) -> {
+            if (apiKey != null && !apiKey.isBlank()) {
+                request.getHeaders().set("x-apisports-key", apiKey.trim());
+            }
+            return execution.execute(request, body);
+        };
+
+        return builder
+                .connectTimeout(Duration.ofSeconds(5))
+                .readTimeout(Duration.ofSeconds(10))
+                .interceptors(List.of(keyInterceptor))
                 .build();
     }
 }

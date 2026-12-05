@@ -260,6 +260,11 @@ export type FightDto = {
   currentRound: number | null;
   currentClock: string | null;
   liveStatus: string | null;
+  apiSportsFightId?: number | null;
+  fighter1ImageUrl?: string | null;
+  fighter2ImageUrl?: string | null;
+  resultMethodDetail?: string | null;
+  resultScorecard?: string | null;
 };
 
 export type LeaderboardDto = {
@@ -509,6 +514,34 @@ export async function mergeDuplicateEvents(
     },
     token
   );
+}
+
+export type ApiSportsStatusDto = {
+  enabled: boolean;
+  configured: boolean;
+  planName: string | null;
+  requestsCurrent: number | null;
+  requestsLimit: number | null;
+  requestsRemaining: number | null;
+  minRemainingQuota: number;
+  planBlocked: boolean;
+  lastError: string | null;
+};
+
+export type ApiSportsEnrichResultDto = {
+  eventsChecked: number;
+  fightsUpdated: number;
+  requestsRemaining: number | null;
+  planBlocked: boolean;
+  lastError: string | null;
+};
+
+export async function fetchApiSportsStatus(token: string): Promise<ApiSportsStatusDto> {
+  return apiFetch<ApiSportsStatusDto>("/api/v1/admin/api-sports/status", {}, token);
+}
+
+export async function triggerApiSportsEnrich(token: string): Promise<ApiSportsEnrichResultDto> {
+  return apiFetch<ApiSportsEnrichResultDto>("/api/v1/admin/api-sports/enrich", { method: "POST" }, token);
 }
 
 export type AdminRoleDto = {

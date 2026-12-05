@@ -59,6 +59,13 @@ scraper:
   api-key: ${SCRAPER_API_KEY:change-me}
   url: ${SCRAPER_URL:http://localhost:8001}
 
+api-sports:
+  enabled: ${API_SPORTS_ENABLED:false}
+  api-key: ${API_SPORTS_KEY:}
+  base-url: ${API_SPORTS_BASE_URL:https://v1.mma.api-sports.io}
+  min-remaining-quota: ${API_SPORTS_MIN_REMAINING_QUOTA:10}
+  live-poll-interval-ms: ${API_SPORTS_LIVE_POLL_INTERVAL_MS:300000}
+
 frontend:
   url: ${FRONTEND_URL:http://localhost:3000}
 

@@ -23,6 +23,8 @@ jest.mock("@/lib/session", () => ({
 const mockApiFetch = jest.fn();
 const mockFetchAdminEvents = jest.fn();
 const mockMergeDuplicateEvents = jest.fn();
+const mockFetchApiSportsStatus = jest.fn();
+const mockTriggerApiSportsEnrich = jest.fn();
 const mockWarnUser = jest.fn();
 const mockBanUser = jest.fn();
 const mockUnbanUser = jest.fn();
@@ -31,6 +33,8 @@ jest.mock("@/lib/api", () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
   fetchAdminEvents: (...args: unknown[]) => mockFetchAdminEvents(...args),
   mergeDuplicateEvents: (...args: unknown[]) => mockMergeDuplicateEvents(...args),
+  fetchApiSportsStatus: (...args: unknown[]) => mockFetchApiSportsStatus(...args),
+  triggerApiSportsEnrich: (...args: unknown[]) => mockTriggerApiSportsEnrich(...args),
   warnUser: (...args: unknown[]) => mockWarnUser(...args),
   banUser: (...args: unknown[]) => mockBanUser(...args),
   unbanUser: (...args: unknown[]) => mockUnbanUser(...args),
@@ -43,6 +47,17 @@ beforeEach(() => {
   mockAuth.loading = false;
   mockAuth.user = null;
   mockFetchAdminEvents.mockResolvedValue([]);
+  mockFetchApiSportsStatus.mockResolvedValue({
+    enabled: false,
+    configured: false,
+    planName: null,
+    requestsCurrent: null,
+    requestsLimit: null,
+    requestsRemaining: null,
+    minRemainingQuota: 10,
+    planBlocked: false,
+    lastError: null,
+  });
   (global.confirm as jest.Mock).mockReturnValue(true);
 });
 
@@ -355,6 +370,50 @@ describe("AdminPage", () => {
       expect(mockMergeDuplicateEvents).toHaveBeenCalledWith(10, 11, "admin-token");
       expect(toast.success).toHaveBeenCalledWith(
         expect.stringContaining("Merged into UFC Fight Night: Adesanya vs. Kopylov")
+      );
+    });
+  });
+
+  it("displays API-Sports quota status and triggers fighter photo sync", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([]); // logs
+    mockFetchApiSportsStatus.mockResolvedValue({
+      enabled: true,
+      configured: true,
+      planName: "Free",
+      requestsCurrent: 12,
+      requestsLimit: 100,
+      requestsRemaining: 88,
+      minRemainingQuota: 10,
+      planBlocked: false,
+      lastError: null,
+    });
+    mockTriggerApiSportsEnrich.mockResolvedValueOnce({
+      eventsChecked: 2,
+      fightsUpdated: 24,
+      requestsRemaining: 86,
+      planBlocked: false,
+      lastError: null,
+    });
+
+    const user = userEvent.setup();
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Quota: 12 \/ 100 used/)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Sync Fighter Photos" }));
+
+    await waitFor(() => {
+      expect(mockTriggerApiSportsEnrich).toHaveBeenCalledWith("admin-token");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("enriched 24 fight(s)")
       );
     });
   });

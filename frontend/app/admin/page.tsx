@@ -5,10 +5,13 @@ import { SectionCard } from "@/components/section-card";
 import {
   AdminUserDto,
   apiFetch,
+  ApiSportsStatusDto,
   EventDto,
   fetchAdminEvents,
+  fetchApiSportsStatus,
   mergeDuplicateEvents,
   ScrapeLogDto,
+  triggerApiSportsEnrich,
   warnUser,
   banUser,
   unbanUser,
@@ -29,8 +32,16 @@ export default function AdminPage() {
   const [sourceEventId, setSourceEventId] = useState<string>("");
   const [targetEventId, setTargetEventId] = useState<string>("");
   const [mergingEvents, setMergingEvents] = useState(false);
+  const [apiSportsStatus, setApiSportsStatus] = useState<ApiSportsStatusDto | null>(null);
+  const [enrichingApiSports, setEnrichingApiSports] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({});
   const [selectedLogs, setSelectedLogs] = useState<Set<number>>(new Set());
+
+  const loadApiSportsStatus = async () => {
+    if (!token) return;
+    const status = await fetchApiSportsStatus(token);
+    setApiSportsStatus(status);
+  };
 
   const loadEvents = async () => {
     if (!token) return;
@@ -63,6 +74,7 @@ export default function AdminPage() {
     void loadUsers().catch(() => toast.error("Could not load users."));
     void loadLogs().catch(() => toast.error("Could not load scraper logs."));
     void loadEvents().catch(() => {});
+    void loadApiSportsStatus().catch(() => {});
 
     const interval = setInterval(() => {
       void loadLogs().catch(() => {});
@@ -80,6 +92,37 @@ export default function AdminPage() {
       toast.success("Prewarm triggered.");
     } catch {
       toast.error("Could not trigger prewarm.");
+    }
+  };
+
+  const handleRefreshApiSportsStatus = async () => {
+    if (!token) return;
+    try {
+      const status = await fetchApiSportsStatus(token);
+      setApiSportsStatus(status);
+      toast.success("Refreshed API-Sports quota status.");
+    } catch {
+      toast.error("Could not load API-Sports status.");
+    }
+  };
+
+  const handleEnrichApiSports = async () => {
+    if (!token) return;
+    setEnrichingApiSports(true);
+    try {
+      const res = await triggerApiSportsEnrich(token);
+      if (res.planBlocked || res.lastError) {
+        toast.error(res.lastError || "API-Sports plan restriction encountered.");
+      } else {
+        toast.success(
+          `Checked ${res.eventsChecked} event(s), enriched ${res.fightsUpdated} fight(s).${res.requestsRemaining != null ? ` Quota left: ${res.requestsRemaining}` : ""}`
+        );
+      }
+      await loadApiSportsStatus().catch(() => {});
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to sync fighter photos from API-Sports.");
+    } finally {
+      setEnrichingApiSports(false);
     }
   };
 
@@ -422,6 +465,69 @@ export default function AdminPage() {
                 {mergingEvents ? "Merging..." : "Merge Events"}
               </button>
             </form>
+          </div>
+
+          <div className="mt-8 border-t border-white/10 pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold uppercase tracking-[0.2em] text-gold">API-Sports MMA</h3>
+                <p className="mt-1 text-xs text-white/60">
+                  Tier-2 live fallback (5-min poll) &amp; fighter headshots / judges&apos; scorecards. Quota status check costs 0 requests.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleRefreshApiSportsStatus}
+                  className="rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
+                >
+                  Refresh Quota
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEnrichApiSports}
+                  disabled={enrichingApiSports || !apiSportsStatus?.configured}
+                  className="rounded-xl bg-accent/80 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  {enrichingApiSports ? "Syncing..." : "Sync Fighter Photos"}
+                </button>
+              </div>
+            </div>
+            {apiSportsStatus && (
+              <div className="mt-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/75 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                      apiSportsStatus.planBlocked
+                        ? "bg-red-500/20 text-red-300"
+                        : apiSportsStatus.enabled && apiSportsStatus.configured
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-white/10 text-white/60"
+                    }`}
+                  >
+                    {apiSportsStatus.planBlocked
+                      ? "Plan Restricted"
+                      : apiSportsStatus.enabled && apiSportsStatus.configured
+                      ? "Enabled"
+                      : apiSportsStatus.configured
+                      ? "Key Set (Disabled)"
+                      : "Not Configured"}
+                  </span>
+                  {apiSportsStatus.planName && <span className="text-white/60">Plan: {apiSportsStatus.planName}</span>}
+                  {apiSportsStatus.requestsLimit != null && (
+                    <span className="text-white/80 font-medium">
+                      Quota: {apiSportsStatus.requestsCurrent ?? 0} / {apiSportsStatus.requestsLimit} used
+                      {apiSportsStatus.requestsRemaining != null ? ` (${apiSportsStatus.requestsRemaining} remaining)` : ""}
+                    </span>
+                  )}
+                </div>
+                {apiSportsStatus.lastError && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-2 font-mono text-red-300 whitespace-pre-wrap break-words">
+                    {apiSportsStatus.lastError}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </SectionCard>
 

@@ -192,4 +192,31 @@ describe("PredictionCard", () => {
       );
     });
   });
+
+  it("renders fighter headshots and completed judges' scorecards when available", () => {
+    const enrichedFight: FightDto = {
+      ...baseFight,
+      status: "COMPLETED",
+      resultWinner: "Jon Jones",
+      resultMethod: "Decision",
+      resultMethodDetail: "Unanimous",
+      resultRound: 5,
+      resultScorecard: "49-46, 48-47, 49-46",
+      fighter1ImageUrl: "https://media.api-sports.io/mma/fighters/1.png",
+      fighter2ImageUrl: "https://media.api-sports.io/mma/fighters/2.png",
+    };
+
+    render(<PredictionCard fight={enrichedFight} mlPrediction={null} communityVote={null} />);
+
+    expect(screen.getByAltText("Jon Jones")).toHaveAttribute(
+      "src",
+      "https://media.api-sports.io/mma/fighters/1.png"
+    );
+    expect(screen.getByAltText("Stipe Miocic")).toHaveAttribute(
+      "src",
+      "https://media.api-sports.io/mma/fighters/2.png"
+    );
+    expect(screen.getByText(/Result: Jon Jones by Decision \(Unanimous\) \(Round 5\)/)).toBeInTheDocument();
+    expect(screen.getByText("Scorecards: 49-46, 48-47, 49-46")).toBeInTheDocument();
+  });
 });

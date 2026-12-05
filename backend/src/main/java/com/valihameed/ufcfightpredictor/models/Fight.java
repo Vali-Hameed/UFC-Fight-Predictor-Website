@@ -56,4 +56,19 @@ public class Fight {
 
     @Column(name = "live_status")
     private String liveStatus;
+
+    @Column(name = "api_sports_fight_id")
+    private Long apiSportsFightId;
+
+    @Column(name = "fighter1_image_url")
+    private String fighter1ImageUrl;
+
+    @Column(name = "fighter2_image_url")
+    private String fighter2ImageUrl;
+
+    @Column(name = "result_method_detail")
+    private String resultMethodDetail;
+
+    @Column(name = "result_scorecard")
+    private String resultScorecard;
 }
