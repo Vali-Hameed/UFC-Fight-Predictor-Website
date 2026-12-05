@@ -10,6 +10,8 @@ import java.util.List;
 public interface UserBadgeRepository extends JpaRepository<UserBadge, Long> {
     List<UserBadge> findByUserId(Long userId);
 
+    List<UserBadge> findByEventId(Long eventId);
+
     List<UserBadge> findByUserIdAndBadgeType(Long userId, String badgeType);
 
     boolean existsByUserIdAndBadgeTypeAndEventId(Long userId, String badgeType, Long eventId);

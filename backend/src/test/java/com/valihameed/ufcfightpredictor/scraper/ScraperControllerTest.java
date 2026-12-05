@@ -97,4 +97,71 @@ public class ScraperControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].resultWinner").value("Conor"));
     }
+
+    @Test
+    void upsertEvents_PreservesExistingExactTimeWhenIncomingIsMidnightFallback() throws Exception {
+        java.time.OffsetDateTime exactTime = java.time.OffsetDateTime.parse("2026-12-12T22:00:00Z");
+        java.time.OffsetDateTime midnightFallback = java.time.OffsetDateTime.parse("2026-12-12T00:00:00Z");
+
+        Event existing = Event.builder()
+                .id(50L)
+                .name("UFC 335: Oliveira vs. Lopes")
+                .eventDate(exactTime)
+                .location("Las Vegas, Nevada, USA")
+                .status("UPCOMING")
+                .build();
+
+        Event incoming = Event.builder()
+                .name("UFC 335: Oliveira vs. Lopes")
+                .eventDate(midnightFallback)
+                .location("Las Vegas, Nevada, USA")
+                .status("UPCOMING")
+                .build();
+
+        given(eventRepository.findByStatus("UPCOMING")).willReturn(List.of(existing));
+        given(eventRepository.save(any(Event.class))).willAnswer(inv -> inv.getArgument(0));
+        given(forumThreadRepository.findByEventId(50L)).willReturn(List.of());
+        given(forumThreadRepository.existsByEventIdAndFightIdIsNull(50L)).willReturn(true);
+
+        mockMvc.perform(post("/api/v1/internal/scraper/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(incoming))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(50))
+                .andExpect(jsonPath("$[0].eventDate").value("2026-12-12T22:00:00Z"));
+    }
+
+    @Test
+    void upsertEvents_MatchesRenamedPulloutEventInsteadOfCreatingDuplicate() throws Exception {
+        java.time.OffsetDateTime exactTime = java.time.OffsetDateTime.parse("2026-12-05T15:00:00Z");
+        java.time.OffsetDateTime midnightFallback = java.time.OffsetDateTime.parse("2026-12-05T00:00:00Z");
+
+        Event existing = Event.builder()
+                .id(60L)
+                .name("UFC Fight Night: Adesanya vs. Magomedov")
+                .eventDate(exactTime)
+                .location("Riyadh, Riyadh, Saudi Arabia")
+                .status("UPCOMING")
+                .build();
+
+        Event incoming = Event.builder()
+                .name("UFC Fight Night: Adesanya vs. Kopylov")
+                .eventDate(midnightFallback)
+                .location("Riyadh, Riyadh, Saudi Arabia")
+                .status("UPCOMING")
+                .build();
+
+        given(eventRepository.findByStatus("UPCOMING")).willReturn(List.of(existing));
+        given(eventRepository.save(any(Event.class))).willAnswer(inv -> inv.getArgument(0));
+        given(forumThreadRepository.findByEventId(60L)).willReturn(List.of());
+        given(forumThreadRepository.existsByEventIdAndFightIdIsNull(60L)).willReturn(true);
+
+        mockMvc.perform(post("/api/v1/internal/scraper/events")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(incoming))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(60))
+                .andExpect(jsonPath("$[0].name").value("UFC Fight Night: Adesanya vs. Kopylov"))
+                .andExpect(jsonPath("$[0].eventDate").value("2026-12-05T15:00:00Z"));
+    }
 }

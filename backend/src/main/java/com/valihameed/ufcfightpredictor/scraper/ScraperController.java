@@ -31,6 +31,79 @@ public class ScraperController {
     private final userRepository userRepository;
     private final ResultProcessingService resultProcessingService;
 
+    private static final java.util.Set<String> GENERIC_EVENT_TOKENS = java.util.Set.of(
+            "ufc", "fight", "night", "edition", "live", "road", "freedom", "event", "series", "contender"
+    );
+    private static final java.util.regex.Pattern UFC_NUMBER_PATTERN = java.util.regex.Pattern.compile("\\b(\\d{3})\\b");
+
+    static boolean isMidnightUtc(java.time.OffsetDateTime dt) {
+        return dt != null && dt.withOffsetSameInstant(java.time.ZoneOffset.UTC).toLocalTime().equals(java.time.LocalTime.MIDNIGHT);
+    }
+
+    static boolean shouldUpdateEventDate(java.time.OffsetDateTime existingDate, java.time.OffsetDateTime incomingDate) {
+        if (incomingDate == null) return false;
+        if (existingDate == null) return true;
+        if (isMidnightUtc(incomingDate) && !isMidnightUtc(existingDate)) {
+            long hoursDiff = Math.abs(java.time.Duration.between(existingDate, incomingDate).toHours());
+            if (hoursDiff <= 36) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String normalizeEventText(String input) {
+        if (input == null) return "";
+        String normalized = java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFD);
+        String noAccents = normalized.replaceAll("\\p{M}", "");
+        return noAccents.replaceAll("[^a-zA-Z0-9\\s]", " ").toLowerCase().trim().replaceAll("\\s+", " ");
+    }
+
+    private static String extractUfcNumber(String name) {
+        if (name == null) return null;
+        java.util.regex.Matcher m = UFC_NUMBER_PATTERN.matcher(name);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static java.util.Set<String> extractDistinctiveTokens(String name) {
+        String norm = normalizeEventText(name);
+        if (norm.isBlank()) return java.util.Collections.emptySet();
+        java.util.Set<String> tokens = new java.util.HashSet<>();
+        for (String part : norm.split(" ")) {
+            if (part.length() >= 4 && !GENERIC_EVENT_TOKENS.contains(part)) {
+                tokens.add(part);
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean isRenamedSameEvent(Event incoming, Event existing) {
+        if (incoming.getEventDate() == null || existing.getEventDate() == null) return false;
+        long hoursDiff = Math.abs(java.time.Duration.between(incoming.getEventDate(), existing.getEventDate()).toHours());
+        if (hoursDiff > 48) return false;
+
+        String incNum = extractUfcNumber(incoming.getName());
+        String extNum = extractUfcNumber(existing.getName());
+        if (incNum != null && extNum != null) {
+            return incNum.equals(extNum);
+        }
+
+        String incLoc = normalizeEventText(incoming.getLocation());
+        String extLoc = normalizeEventText(existing.getLocation());
+        if (!incLoc.isBlank() && incLoc.equals(extLoc)) {
+            return true;
+        }
+
+        java.util.Set<String> incTokens = extractDistinctiveTokens(incoming.getName());
+        java.util.Set<String> extTokens = extractDistinctiveTokens(existing.getName());
+        for (String token : incTokens) {
+            if (extTokens.contains(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @PostMapping("/events")
     public ResponseEntity<List<Event>> upsertEvents(@RequestBody List<Event> events) {
         List<Event> savedEvents = new java.util.ArrayList<>();
@@ -77,6 +150,17 @@ public class ScraperController {
                 }
             }
 
+            // 3b. Try same-weekend pullout/rename match (within 48h + same location, UFC number, or shared headliner surname)
+            if (existing.isEmpty()) {
+                for (Event upc : upcomingEvents) {
+                    if (isRenamedSameEvent(e, upc)) {
+                        existing = java.util.Optional.of(upc);
+                        upc.setName(e.getName());
+                        break;
+                    }
+                }
+            }
+
             // 4. Fallback to global find by name (for COMPLETED events or matching without date)
             if (existing.isEmpty()) {
                 try {
@@ -88,19 +172,40 @@ public class ScraperController {
 
             if (existing.isPresent()) {
                 Event ev = existing.get();
-                ev.setEventDate(e.getEventDate());
-                ev.setLocation(e.getLocation());
+                if (shouldUpdateEventDate(ev.getEventDate(), e.getEventDate())) {
+                    ev.setEventDate(e.getEventDate());
+                }
+                if (e.getLocation() != null && !e.getLocation().isBlank()) {
+                    ev.setLocation(e.getLocation());
+                }
                 ev.setStatus(e.getStatus());
-                savedEvents.add(eventRepository.save(ev));
+                Event saved = eventRepository.save(ev);
+                savedEvents.add(saved);
                 
-                // Auto-create thread if missing
-                if (!forumThreadRepository.existsByEventIdAndFightIdIsNull(ev.getId())) {
-                    com.valihameed.ufcfightpredictor.models.ForumThread thread = com.valihameed.ufcfightpredictor.models.ForumThread.builder()
-                            .eventId(ev.getId())
-                            .title(ev.getName() + " Discussion")
-                            .createdAt(java.time.OffsetDateTime.now())
-                            .build();
-                    forumThreadRepository.save(thread);
+                // Auto-create or sync event discussion thread title if event was renamed
+                List<com.valihameed.ufcfightpredictor.models.ForumThread> eventThreads = forumThreadRepository.findByEventId(saved.getId());
+                com.valihameed.ufcfightpredictor.models.ForumThread mainEventThread = null;
+                if (eventThreads != null) {
+                    for (com.valihameed.ufcfightpredictor.models.ForumThread t : eventThreads) {
+                        if (t.getFightId() == null) {
+                            mainEventThread = t;
+                            break;
+                        }
+                    }
+                }
+                String expectedTitle = saved.getName() + " Discussion";
+                if (mainEventThread == null) {
+                    if (!forumThreadRepository.existsByEventIdAndFightIdIsNull(saved.getId())) {
+                        com.valihameed.ufcfightpredictor.models.ForumThread thread = com.valihameed.ufcfightpredictor.models.ForumThread.builder()
+                                .eventId(saved.getId())
+                                .title(expectedTitle)
+                                .createdAt(java.time.OffsetDateTime.now())
+                                .build();
+                        forumThreadRepository.save(thread);
+                    }
+                } else if (!expectedTitle.equals(mainEventThread.getTitle())) {
+                    mainEventThread.setTitle(expectedTitle);
+                    forumThreadRepository.save(mainEventThread);
                 }
             } else {
                 Event savedEvent = eventRepository.save(e);

@@ -21,12 +21,16 @@ jest.mock("@/lib/session", () => ({
 }));
 
 const mockApiFetch = jest.fn();
+const mockFetchAdminEvents = jest.fn();
+const mockMergeDuplicateEvents = jest.fn();
 const mockWarnUser = jest.fn();
 const mockBanUser = jest.fn();
 const mockUnbanUser = jest.fn();
 const mockDeleteUser = jest.fn();
 jest.mock("@/lib/api", () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  fetchAdminEvents: (...args: unknown[]) => mockFetchAdminEvents(...args),
+  mergeDuplicateEvents: (...args: unknown[]) => mockMergeDuplicateEvents(...args),
   warnUser: (...args: unknown[]) => mockWarnUser(...args),
   banUser: (...args: unknown[]) => mockBanUser(...args),
   unbanUser: (...args: unknown[]) => mockUnbanUser(...args),
@@ -38,6 +42,7 @@ beforeEach(() => {
   mockAuth.token = null;
   mockAuth.loading = false;
   mockAuth.user = null;
+  mockFetchAdminEvents.mockResolvedValue([]);
   (global.confirm as jest.Mock).mockReturnValue(true);
 });
 
@@ -308,6 +313,49 @@ describe("AdminPage", () => {
     await waitFor(() => {
       const warnBtn = screen.getByText("Warn");
       expect(warnBtn).toBeDisabled();
+    });
+  });
+
+  it("merges duplicate events when admin submits merge form", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([]); // logs
+    mockFetchAdminEvents.mockResolvedValue([
+      { id: 10, name: "UFC Fight Night: Adesanya vs. Magomedov", eventDate: "2026-12-05T15:00:00Z", location: "Riyadh", status: "UPCOMING" },
+      { id: 11, name: "UFC Fight Night: Adesanya vs. Kopylov", eventDate: "2026-12-05T00:00:00Z", location: "Riyadh", status: "UPCOMING" },
+    ]);
+    mockMergeDuplicateEvents.mockResolvedValueOnce({
+      sourceEventId: 10,
+      targetEventId: 11,
+      targetEventName: "UFC Fight Night: Adesanya vs. Kopylov",
+      targetEventDate: "2026-12-05T15:00:00Z",
+      mergedFights: 13,
+      removedStaleFights: 1,
+      movedPredictions: 42,
+      skippedDuplicatePredictions: 2,
+      movedForumPosts: 5,
+    });
+
+    const user = userEvent.setup();
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Duplicate event (remove)")).toBeInTheDocument();
+    });
+
+    await user.selectOptions(screen.getByLabelText("Duplicate event (remove)"), "10");
+    await user.selectOptions(screen.getByLabelText("Canonical event (keep)"), "11");
+    await user.click(screen.getByRole("button", { name: "Merge Events" }));
+
+    await waitFor(() => {
+      expect(mockMergeDuplicateEvents).toHaveBeenCalledWith(10, 11, "admin-token");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("Merged into UFC Fight Night: Adesanya vs. Kopylov")
+      );
     });
   });
 });

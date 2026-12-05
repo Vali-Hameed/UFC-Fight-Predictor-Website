@@ -2,7 +2,21 @@
 
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { SectionCard } from "@/components/section-card";
-import { AdminUserDto, apiFetch, ScrapeLogDto, warnUser, banUser, unbanUser, deleteUser, deleteScrapeLog, deleteScrapeLogsBatch, deleteAllScrapeLogs } from "@/lib/api";
+import {
+  AdminUserDto,
+  apiFetch,
+  EventDto,
+  fetchAdminEvents,
+  mergeDuplicateEvents,
+  ScrapeLogDto,
+  warnUser,
+  banUser,
+  unbanUser,
+  deleteUser,
+  deleteScrapeLog,
+  deleteScrapeLogsBatch,
+  deleteAllScrapeLogs
+} from "@/lib/api";
 import { useAuth } from "@/lib/session";
 import { notFound } from "next/navigation";
 import { toast } from "sonner";
@@ -11,8 +25,22 @@ export default function AdminPage() {
   const { token, loading, user } = useAuth();
   const [logs, setLogs] = useState<ScrapeLogDto[]>([]);
   const [users, setUsers] = useState<AdminUserDto[]>([]);
+  const [events, setEvents] = useState<EventDto[]>([]);
+  const [sourceEventId, setSourceEventId] = useState<string>("");
+  const [targetEventId, setTargetEventId] = useState<string>("");
+  const [mergingEvents, setMergingEvents] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({});
   const [selectedLogs, setSelectedLogs] = useState<Set<number>>(new Set());
+
+  const loadEvents = async () => {
+    if (!token) return;
+    const items = await fetchAdminEvents(token);
+    if (!Array.isArray(items)) return;
+    const sorted = [...items].sort(
+      (a, b) => new Date(b.eventDate || 0).getTime() - new Date(a.eventDate || 0).getTime()
+    );
+    setEvents(sorted);
+  };
 
 
 
@@ -34,6 +62,7 @@ export default function AdminPage() {
 
     void loadUsers().catch(() => toast.error("Could not load users."));
     void loadLogs().catch(() => toast.error("Could not load scraper logs."));
+    void loadEvents().catch(() => {});
 
     const interval = setInterval(() => {
       void loadLogs().catch(() => {});
@@ -51,6 +80,36 @@ export default function AdminPage() {
       toast.success("Prewarm triggered.");
     } catch {
       toast.error("Could not trigger prewarm.");
+    }
+  };
+
+  const handleMergeEvents = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token || !sourceEventId || !targetEventId) return;
+    const srcId = Number(sourceEventId);
+    const tgtId = Number(targetEventId);
+    if (srcId === tgtId) {
+      toast.error("Source and target events must be different.");
+      return;
+    }
+    const src = events.find((e) => e.id === srcId);
+    const tgt = events.find((e) => e.id === tgtId);
+    const msg = `Merge "${src?.name ?? srcId}" into "${tgt?.name ?? tgtId}" and delete "${src?.name ?? srcId}"? Predictions and forum posts on matching fights will be migrated.`;
+    if (!confirm(msg)) return;
+
+    setMergingEvents(true);
+    try {
+      const res = await mergeDuplicateEvents(srcId, tgtId, token);
+      toast.success(
+        `Merged into ${res.targetEventName}: ${res.mergedFights} fights merged, ${res.movedPredictions} predictions & ${res.movedForumPosts} forum posts moved.`
+      );
+      setSourceEventId("");
+      setTargetEventId("");
+      await loadEvents();
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to merge events.");
+    } finally {
+      setMergingEvents(false);
     }
   };
 
@@ -311,6 +370,58 @@ export default function AdminPage() {
               </div>
             ))}
             {logs.length === 0 ? <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">No scraper logs loaded yet.</div> : null}
+          </div>
+
+          <div className="mt-8 border-t border-white/10 pt-6">
+            <h3 className="text-sm font-semibold uppercase tracking-[0.2em] text-gold">Merge duplicate events</h3>
+            <p className="mt-1 text-xs text-white/60">
+              Combine a stale/renamed duplicate event into the canonical event. Matching fight predictions, forum posts, and non-midnight start times are preserved before the duplicate is removed.
+            </p>
+            <form onSubmit={handleMergeEvents} className="mt-4 grid gap-3 sm:grid-cols-3 items-end">
+              <div>
+                <label htmlFor="merge-source-event" className="block text-xs text-white/60 mb-1">
+                  Duplicate event (remove)
+                </label>
+                <select
+                  id="merge-source-event"
+                  value={sourceEventId}
+                  onChange={(e) => setSourceEventId(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm text-white"
+                >
+                  <option value="">Select stale duplicate...</option>
+                  {events.slice(0, 30).map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.name} ({ev.eventDate ? new Date(ev.eventDate).toLocaleString() : "No date"}) [{ev.status}]
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="merge-target-event" className="block text-xs text-white/60 mb-1">
+                  Canonical event (keep)
+                </label>
+                <select
+                  id="merge-target-event"
+                  value={targetEventId}
+                  onChange={(e) => setTargetEventId(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm text-white"
+                >
+                  <option value="">Select event to keep...</option>
+                  {events.slice(0, 30).map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.name} ({ev.eventDate ? new Date(ev.eventDate).toLocaleString() : "No date"}) [{ev.status}]
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={!sourceEventId || !targetEventId || mergingEvents}
+                className="rounded-xl bg-amber-500/20 border border-amber-500/40 px-4 py-2.5 text-sm font-semibold text-amber-300 transition hover:bg-amber-500/30 disabled:opacity-30 disabled:cursor-not-allowed"
+              >
+                {mergingEvents ? "Merging..." : "Merge Events"}
+              </button>
+            </form>
           </div>
         </SectionCard>
 

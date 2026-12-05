@@ -480,6 +480,37 @@ export type ScrapeLogDto = {
   errorMessage: string | null;
 };
 
+export type MergeEventsResultDto = {
+  sourceEventId: number;
+  targetEventId: number;
+  targetEventName: string;
+  targetEventDate: string | null;
+  mergedFights: number;
+  removedStaleFights: number;
+  movedPredictions: number;
+  skippedDuplicatePredictions: number;
+  movedForumPosts: number;
+};
+
+export async function fetchAdminEvents(token: string): Promise<EventDto[]> {
+  return apiFetch<EventDto[]>("/api/v1/events", {}, token);
+}
+
+export async function mergeDuplicateEvents(
+  sourceEventId: number,
+  targetEventId: number,
+  token: string
+): Promise<MergeEventsResultDto> {
+  return apiFetch<MergeEventsResultDto>(
+    "/api/v1/admin/events/merge",
+    {
+      method: "POST",
+      body: JSON.stringify({ sourceEventId, targetEventId })
+    },
+    token
+  );
+}
+
 export type AdminRoleDto = {
   id: number | null;
   name: string | null;

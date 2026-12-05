@@ -35,6 +35,9 @@ class EspnLiveScraperServiceTest {
     private RestTemplate espnRestTemplate;
 
     @Mock
+    private RestTemplate fallbackRestTemplate;
+
+    @Mock
     private com.valihameed.ufcfightpredictor.results.ResultProcessingService resultProcessingService;
 
     private EspnLiveScraperService espnLiveScraperService;
@@ -42,7 +45,8 @@ class EspnLiveScraperServiceTest {
     @BeforeEach
     void setUp() {
         espnLiveScraperService = new EspnLiveScraperService(
-                eventRepository, fightRepository, espnRestTemplate, new ObjectMapper(), resultProcessingService);
+                eventRepository, fightRepository, espnRestTemplate, fallbackRestTemplate,
+                new ObjectMapper(), resultProcessingService, "http://scraper-test:8001");
     }
 
     @Test
@@ -301,5 +305,68 @@ class EspnLiveScraperServiceTest {
         espnLiveScraperService.pollLiveEvents();
 
         verify(espnRestTemplate, never()).getForObject(anyString(), eq(String.class));
+    }
+
+    @Test
+    void pollLiveEvents_Espn403_TriggersScraperLiveFallbackWithThrottle() {
+        Event liveEvent = new Event();
+        liveEvent.setId(1L);
+        liveEvent.setName("UFC Fight Night: Adesanya vs. Kopylov");
+        liveEvent.setEventDate(OffsetDateTime.now().minusHours(2));
+
+        Fight fight = new Fight();
+        fight.setId(10L);
+        fight.setFighter1Name("Israel Adesanya");
+        fight.setFighter2Name("Roman Kopylov");
+        fight.setEventId(1L);
+        fight.setStatus("UPCOMING");
+
+        when(eventRepository.findByStatus("UPCOMING")).thenReturn(List.of(liveEvent));
+        when(fightRepository.findByEventIdOrderByFightOrderAsc(1L)).thenReturn(List.of(fight));
+        when(espnRestTemplate.getForObject(anyString(), eq(String.class)))
+                .thenThrow(new RestClientException("403 Forbidden"));
+
+        // First poll fails ESPN and immediately triggers fallback
+        espnLiveScraperService.pollLiveEvents();
+        verify(fallbackRestTemplate, times(1))
+                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+
+        // Second poll immediately after is in ESPN backoff AND within 2-min fallback throttle -> no duplicate trigger
+        espnLiveScraperService.pollLiveEvents();
+        verify(fallbackRestTemplate, times(1))
+                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+    }
+
+    @Test
+    void pollLiveEvents_MidnightFallbackDate_StillPollsWithin30HourWindow() {
+        OffsetDateTime todayMidnightUtc = OffsetDateTime.now(java.time.ZoneOffset.UTC)
+                .truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+        // Ensure event is at least 1 hour in the past at 00:00Z
+        if (OffsetDateTime.now(java.time.ZoneOffset.UTC).isBefore(todayMidnightUtc.plusHours(1))) {
+            todayMidnightUtc = todayMidnightUtc.minusDays(1);
+        }
+
+        Event midnightEvent = new Event();
+        midnightEvent.setId(2L);
+        midnightEvent.setName("UFC Fight Night: Adesanya vs. Kopylov");
+        midnightEvent.setEventDate(todayMidnightUtc);
+
+        Fight fight = new Fight();
+        fight.setId(20L);
+        fight.setFighter1Name("Israel Adesanya");
+        fight.setFighter2Name("Roman Kopylov");
+        fight.setEventId(2L);
+        fight.setStatus("UPCOMING");
+
+        when(eventRepository.findByStatus("UPCOMING")).thenReturn(List.of(midnightEvent));
+        when(fightRepository.findByEventIdOrderByFightOrderAsc(2L)).thenReturn(List.of(fight));
+        when(espnRestTemplate.getForObject(anyString(), eq(String.class)))
+                .thenThrow(new RestClientException("403 Forbidden"));
+
+        espnLiveScraperService.pollLiveEvents();
+
+        verify(espnRestTemplate, times(1)).getForObject(anyString(), eq(String.class));
+        verify(fallbackRestTemplate, times(1))
+                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
     }
 }
