@@ -4,8 +4,12 @@ import userEvent from "@testing-library/user-event";
 import SimulatorPage from "@/app/simulator/page";
 
 const mockApiFetch = jest.fn();
+const mockFetchFighterPhotos = jest.fn();
 jest.mock("@/lib/api", () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  fetchFighterPhotos: (...args: unknown[]) => mockFetchFighterPhotos(...args),
+  toFighterSlug: (name: string) =>
+    name.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim().replace(/\s+/g, "-"),
   ApiResponseError: class extends Error {
     status: number;
     constructor(status: number, message: string) {
@@ -18,6 +22,15 @@ jest.mock("@/lib/api", () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFetchFighterPhotos.mockResolvedValue({
+    "Jon Jones": {
+      name: "Jon Jones",
+      slug: "jon-jones",
+      photoUrl: "https://media.api-sports.io/mma/fighters/1.png",
+      nickname: "Bones",
+      category: "Heavyweight",
+    },
+  });
   mockApiFetch.mockResolvedValue({
     Active: {
       Heavyweight: ["Jon Jones", "Stipe Miocic", "Tom Aspinall"],

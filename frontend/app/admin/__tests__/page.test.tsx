@@ -25,6 +25,7 @@ const mockFetchAdminEvents = jest.fn();
 const mockMergeDuplicateEvents = jest.fn();
 const mockFetchApiSportsStatus = jest.fn();
 const mockTriggerApiSportsEnrich = jest.fn();
+const mockTriggerSyncAllFighters = jest.fn();
 const mockWarnUser = jest.fn();
 const mockBanUser = jest.fn();
 const mockUnbanUser = jest.fn();
@@ -35,6 +36,7 @@ jest.mock("@/lib/api", () => ({
   mergeDuplicateEvents: (...args: unknown[]) => mockMergeDuplicateEvents(...args),
   fetchApiSportsStatus: (...args: unknown[]) => mockFetchApiSportsStatus(...args),
   triggerApiSportsEnrich: (...args: unknown[]) => mockTriggerApiSportsEnrich(...args),
+  triggerSyncAllFighters: (...args: unknown[]) => mockTriggerSyncAllFighters(...args),
   warnUser: (...args: unknown[]) => mockWarnUser(...args),
   banUser: (...args: unknown[]) => mockBanUser(...args),
   unbanUser: (...args: unknown[]) => mockUnbanUser(...args),
@@ -414,6 +416,51 @@ describe("AdminPage", () => {
       expect(mockTriggerApiSportsEnrich).toHaveBeenCalledWith("admin-token");
       expect(toast.success).toHaveBeenCalledWith(
         expect.stringContaining("enriched 24 fight(s)")
+      );
+    });
+  });
+
+  it("triggers one-off UFC fighter catalog sync from API-Sports", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([]); // logs
+    mockFetchApiSportsStatus.mockResolvedValue({
+      enabled: true,
+      configured: true,
+      planName: "Free",
+      requestsCurrent: 10,
+      requestsLimit: 100,
+      requestsRemaining: 90,
+      minRemainingQuota: 10,
+      planBlocked: false,
+      lastError: null,
+    });
+    mockTriggerSyncAllFighters.mockResolvedValueOnce({
+      categoriesQueried: 12,
+      ufcFightersSynced: 650,
+      fightsBackfilled: 140,
+      requestsRemaining: 77,
+      planBlocked: false,
+      lastError: null,
+    });
+
+    const user = userEvent.setup();
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sync All UFC Fighters (~13 req)" })).toBeEnabled();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Sync All UFC Fighters (~13 req)" }));
+
+    await waitFor(() => {
+      expect(mockTriggerSyncAllFighters).toHaveBeenCalledWith("admin-token");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("Synced 650 UFC fighters")
       );
     });
   });

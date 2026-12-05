@@ -30,6 +30,7 @@ public class ScraperController {
     private final NotificationService notificationService;
     private final userRepository userRepository;
     private final ResultProcessingService resultProcessingService;
+    private final com.valihameed.ufcfightpredictor.fighters.FighterService fighterService;
 
     private static final java.util.Set<String> GENERIC_EVENT_TOKENS = java.util.Set.of(
             "ufc", "fight", "night", "edition", "live", "road", "freedom", "event", "series", "contender"
@@ -314,6 +315,13 @@ public class ScraperController {
             }
         }
         
+        // Auto-populate cached fighter headshots on all upserted fights (0 API calls)
+        if (fighterService != null && !savedFights.isEmpty()) {
+            if (fighterService.populateMissingFightPhotos(savedFights)) {
+                fightRepository.saveAll(savedFights);
+            }
+        }
+
         return ResponseEntity.ok().body(savedFights);
     }
 

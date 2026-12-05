@@ -1,7 +1,9 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { apiFetch, FightDto, MlPredictionDto, CommunityVoteDto } from "@/lib/api";
+import Link from "next/link";
+import type { Route } from "next";
+import { apiFetch, FightDto, MlPredictionDto, CommunityVoteDto, toFighterSlug } from "@/lib/api";
 import { useAuth } from "@/lib/session";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -197,15 +199,29 @@ export function PredictionCard({ fight, mlPrediction, communityVote, isEventStar
             )}
           </div>
           <div className="mt-2 flex items-center gap-3">
-            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && (
-              <FighterAvatar name={fight.fighter1Name} imageUrl={fight.fighter1ImageUrl} />
+            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && fight.fighter1Name && (
+              <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="shrink-0 transition hover:opacity-85">
+                <FighterAvatar name={fight.fighter1Name} imageUrl={fight.fighter1ImageUrl} />
+              </Link>
             )}
             <h3 className={`text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
-              {fight.fighter1Name} vs {fight.fighter2Name}
+              {fight.fighter1Name ? (
+                <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="hover:text-gold hover:underline transition">
+                  {fight.fighter1Name}
+                </Link>
+              ) : null}
+              {" vs "}
+              {fight.fighter2Name ? (
+                <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="hover:text-gold hover:underline transition">
+                  {fight.fighter2Name}
+                </Link>
+              ) : null}
               {fight.status === "CANCELED" && <span className="ml-2 inline-block rounded-full bg-red-500/20 px-2 py-0.5 text-xs font-bold uppercase tracking-widest text-red-400 no-underline align-middle">Canceled</span>}
             </h3>
-            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && (
-              <FighterAvatar name={fight.fighter2Name} imageUrl={fight.fighter2ImageUrl} />
+            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && fight.fighter2Name && (
+              <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="shrink-0 transition hover:opacity-85">
+                <FighterAvatar name={fight.fighter2Name} imageUrl={fight.fighter2ImageUrl} />
+              </Link>
             )}
           </div>
           <p className="mt-1 text-sm text-white/55">

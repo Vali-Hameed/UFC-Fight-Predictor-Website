@@ -41,6 +41,7 @@ public class ScraperControllerTest {
     @MockBean private com.valihameed.ufcfightpredictor.notifications.NotificationService notificationService;
     @MockBean private userRepository userRepository;
     @MockBean private ResultProcessingService resultProcessingService;
+    @MockBean private com.valihameed.ufcfightpredictor.fighters.FighterService fighterService;
     @MockBean private com.valihameed.ufcfightpredictor.security.JwtService jwtService;
     @MockBean private org.springframework.security.core.userdetails.UserDetailsService userDetailsService;
 
@@ -96,6 +97,8 @@ public class ScraperControllerTest {
                         .content(objectMapper.writeValueAsString(List.of(fight))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].resultWinner").value("Conor"));
+
+        verify(fighterService).populateMissingFightPhotos(any());
     }
 
     @Test

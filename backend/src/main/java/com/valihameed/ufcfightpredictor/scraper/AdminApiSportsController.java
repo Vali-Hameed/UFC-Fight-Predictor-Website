@@ -1,9 +1,12 @@
 package com.valihameed.ufcfightpredictor.scraper;
 
+import com.valihameed.ufcfightpredictor.fighters.FighterService;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/admin/api-sports")
@@ -11,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 public class AdminApiSportsController {
 
     private final ApiSportsMmaService apiSportsMmaService;
+    private final FighterService fighterService;
 
     @GetMapping("/status")
     @PreAuthorize("hasRole('ADMIN')")
@@ -22,5 +26,18 @@ public class AdminApiSportsController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiSportsMmaService.EnrichResultDto> enrichUpcomingEvents() {
         return ResponseEntity.ok(apiSportsMmaService.enrichUpcomingEvents());
+    }
+
+    @PostMapping("/sync-fighters")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiSportsMmaService.SyncFightersResultDto> syncUfcFighters() {
+        return ResponseEntity.ok(apiSportsMmaService.syncUfcFightersCatalog());
+    }
+
+    @PostMapping("/backfill-fight-photos")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Integer>> backfillFightPhotos() {
+        int updated = fighterService.backfillAllFightPhotos();
+        return ResponseEntity.ok(Map.of("fightsBackfilled", updated));
     }
 }

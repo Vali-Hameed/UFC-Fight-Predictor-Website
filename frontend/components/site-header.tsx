@@ -9,13 +9,14 @@ import { useEffect, useState } from "react";
 import { getUnreadNotificationCount } from "@/lib/api";
 import { toast } from "sonner";
 
-const links = [
+const links: ReadonlyArray<{ href: Route; label: string }> = [
   { href: "/events", label: "Events" },
+  { href: "/fighters" as Route, label: "Fighters" },
   { href: "/leaderboard", label: "Leaderboard" },
   { href: "/simulator", label: "Simulator" },
   { href: "/notifications", label: "Notifications" },
   { href: "/admin", label: "Admin" }
-] satisfies ReadonlyArray<{ href: Route; label: string }>;
+];
 
 export function SiteHeader() {
   const { token, loading, user, logout } = useAuth();

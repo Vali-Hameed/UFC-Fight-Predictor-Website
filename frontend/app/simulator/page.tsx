@@ -2,7 +2,69 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { apiFetch, ApiResponseError } from "@/lib/api";
+import Link from "next/link";
+import type { Route } from "next";
+import { apiFetch, ApiResponseError, fetchFighterPhotos, FighterQuickDto, toFighterSlug } from "@/lib/api";
+
+function getSimulatorInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function SimulatorFighterPreview({
+  name,
+  info,
+}: {
+  name: string;
+  info?: FighterQuickDto;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [name, info?.photoUrl]);
+
+  if (!name) return null;
+  const slug = info?.slug || toFighterSlug(name);
+
+  return (
+    <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/35 p-3">
+      <div className="flex items-center gap-3 min-w-0">
+        {info?.photoUrl && !imgFailed ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={info.photoUrl}
+            alt={name}
+            loading="lazy"
+            onError={() => setImgFailed(true)}
+            className="h-12 w-12 shrink-0 rounded-full border border-white/15 bg-black/50 object-cover object-top"
+          />
+        ) : (
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-xs font-bold text-white/75">
+            {getSimulatorInitials(name)}
+          </div>
+        )}
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-white">{name}</p>
+          {info?.nickname && (
+            <p className="truncate text-xs italic text-white/55">&ldquo;{info.nickname}&rdquo;</p>
+          )}
+          {info?.category && (
+            <p className="truncate text-xs text-white/50">{info.category}</p>
+          )}
+        </div>
+      </div>
+      <Link
+        href={`/fighters/${slug}` as Route}
+        className="shrink-0 rounded-xl border border-gold/30 bg-gold/10 px-3 py-1.5 text-xs font-semibold text-gold transition hover:bg-gold/20"
+      >
+        View Profile →
+      </Link>
+    </div>
+  );
+}
 
 const WEIGHT_CLASS_ORDER = [
   "Flyweight",
@@ -110,12 +172,21 @@ function FighterSelector({
 
 export default function SimulatorPage() {
   const [fightersData, setFightersData] = useState<Record<string, Record<string, string[]>>>({ Active: {}, Inactive: {} });
+  const [fighterPhotos, setFighterPhotos] = useState<Record<string, FighterQuickDto>>({});
   const [fighter1, setFighter1] = useState("");
   const [fighter2, setFighter2] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const f1 = params.get("fighter1");
+      const f2 = params.get("fighter2");
+      if (f1) setFighter1(f1);
+      if (f2) setFighter2(f2);
+    }
+
     const loadFighters = async () => {
       try {
         const data = await apiFetch<Record<string, Record<string, string[]>>>('/api/v1/fighters');
@@ -124,8 +195,30 @@ export default function SimulatorPage() {
         console.error("Failed to fetch fighters data", err);
       }
     };
+    const loadPhotos = async () => {
+      try {
+        const photos = await fetchFighterPhotos();
+        if (photos) setFighterPhotos(photos);
+      } catch {
+        // Optional enhancement; simulator still works without cached photos
+      }
+    };
     loadFighters();
+    loadPhotos();
   }, []);
+
+  const lookupFighterInfo = (name: string): FighterQuickDto | undefined => {
+    if (!name) return undefined;
+    if (fighterPhotos[name]) return fighterPhotos[name];
+    const norm = name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9\s]/g, " ")
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, " ");
+    return fighterPhotos[norm];
+  };
   
   const [result, setResult] = useState<{
     predictedWinner: string;
@@ -191,6 +284,7 @@ export default function SimulatorPage() {
               onChange={setFighter1} 
               fightersData={fightersData}
             />
+            <SimulatorFighterPreview name={fighter1} info={lookupFighterInfo(fighter1)} />
           </div>
 
           <div className="w-full flex-shrink-0 lg:w-[400px] flex flex-col items-center justify-center pt-2">
@@ -205,7 +299,15 @@ export default function SimulatorPage() {
                   <p className="text-sm font-semibold">{error}</p>
                 </div>
               ) : result ? (
-                <div className="text-center animate-in fade-in zoom-in duration-500">
+                <div className="text-center animate-in fade-in zoom-in duration-500 flex flex-col items-center">
+                  {lookupFighterInfo(result.predictedWinner)?.photoUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={lookupFighterInfo(result.predictedWinner)!.photoUrl!}
+                      alt={result.predictedWinner}
+                      className="mb-3 h-20 w-20 rounded-full border-2 border-gold/50 bg-black/50 object-cover object-top"
+                    />
+                  )}
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">Predicted Winner</p>
                   <p className="mt-2 text-3xl font-bold text-gold drop-shadow-[0_0_15px_rgba(201,168,76,0.5)]">
                     {result.predictedWinner}
@@ -238,6 +340,7 @@ export default function SimulatorPage() {
               onChange={setFighter2} 
               fightersData={fightersData}
             />
+            <SimulatorFighterPreview name={fighter2} info={lookupFighterInfo(fighter2)} />
           </div>
 
         </div>

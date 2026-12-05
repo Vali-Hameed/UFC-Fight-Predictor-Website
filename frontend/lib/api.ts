@@ -544,6 +544,135 @@ export async function triggerApiSportsEnrich(token: string): Promise<ApiSportsEn
   return apiFetch<ApiSportsEnrichResultDto>("/api/v1/admin/api-sports/enrich", { method: "POST" }, token);
 }
 
+export type SyncFightersResultDto = {
+  categoriesQueried: number;
+  ufcFightersSynced: number;
+  fightsBackfilled: number;
+  requestsRemaining: number | null;
+  planBlocked: boolean;
+  lastError: string | null;
+};
+
+export type FighterSummaryDto = {
+  id: number;
+  name: string;
+  slug: string;
+  nickname: string | null;
+  photoUrl: string | null;
+  category: string | null;
+  stance: string | null;
+  teamName: string | null;
+  active: boolean | null;
+  ufcWins: number;
+  ufcLosses: number;
+  ufcDraws: number;
+};
+
+export type FighterQuickDto = {
+  name: string;
+  slug: string;
+  photoUrl: string | null;
+  nickname: string | null;
+  category: string | null;
+};
+
+export type FighterBoutDto = {
+  fightId: number;
+  eventId: number | null;
+  eventName: string | null;
+  eventDate: string | null;
+  opponentName: string | null;
+  opponentSlug: string | null;
+  opponentImageUrl: string | null;
+  weightClass: string | null;
+  status: string | null;
+  result: string;
+  method: string | null;
+  methodDetail: string | null;
+  round: number | null;
+  time: string | null;
+  scorecard: string | null;
+  isMainEvent: boolean | null;
+};
+
+export type FighterProfileDto = {
+  id: number | null;
+  apiSportsId: number | null;
+  name: string;
+  slug: string;
+  nickname: string | null;
+  photoUrl: string | null;
+  height: string | null;
+  weight: string | null;
+  reach: string | null;
+  stance: string | null;
+  category: string | null;
+  teamName: string | null;
+  gender: string | null;
+  active: boolean | null;
+  ufcWins: number;
+  ufcLosses: number;
+  ufcDraws: number;
+  ufcNoContests: number;
+  winsByKo: number;
+  winsBySubmission: number;
+  winsByDecision: number;
+  currentWinStreak: number;
+  longestWinStreak: number;
+  upcomingFight: FighterBoutDto | null;
+  fightHistory: FighterBoutDto[];
+};
+
+export type FighterDirectoryPageDto = {
+  content: FighterSummaryDto[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  last: boolean;
+  categories: string[];
+};
+
+export function toFighterSlug(name: string | null | undefined): string {
+  if (!name) return "unknown-fighter";
+  const normalized = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, "-");
+  return normalized || "unknown-fighter";
+}
+
+export async function fetchFighterDirectory(params: {
+  q?: string;
+  category?: string;
+  activeOnly?: boolean;
+  page?: number;
+  size?: number;
+}): Promise<FighterDirectoryPageDto> {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set("q", params.q);
+  if (params.category) qs.set("category", params.category);
+  if (params.activeOnly) qs.set("activeOnly", "true");
+  qs.set("page", String(params.page ?? 0));
+  qs.set("size", String(params.size ?? 24));
+  return apiFetch<FighterDirectoryPageDto>(`/api/v1/fighters/directory?${qs.toString()}`);
+}
+
+export async function fetchFighterProfile(slug: string): Promise<FighterProfileDto> {
+  return apiFetch<FighterProfileDto>(`/api/v1/fighters/profile/${encodeURIComponent(slug)}`);
+}
+
+export async function fetchFighterPhotos(): Promise<Record<string, FighterQuickDto>> {
+  return apiFetch<Record<string, FighterQuickDto>>("/api/v1/fighters/photos");
+}
+
+export async function triggerSyncAllFighters(token: string): Promise<SyncFightersResultDto> {
+  return apiFetch<SyncFightersResultDto>("/api/v1/admin/api-sports/sync-fighters", { method: "POST" }, token);
+}
+
 export type AdminRoleDto = {
   id: number | null;
   name: string | null;

@@ -336,4 +336,69 @@ class ApiSportsMmaServiceTest {
         assertEquals("https://media.api-sports.io/mma/fighters/4.png", mainEvent.getFighter2ImageUrl());
         assertEquals(1002L, mainEvent.getApiSportsFightId());
     }
+
+    @Test
+    void syncUfcFightersCatalog_ImportsOnlyKnownUfcFightersAndBackfillsExistingFights() {
+        com.valihameed.ufcfightpredictor.fighters.FighterService mockFighterService =
+                mock(com.valihameed.ufcfightpredictor.fighters.FighterService.class);
+        ApiSportsMmaService syncService = new ApiSportsMmaService(
+                eventRepository, fightRepository, apiSportsRestTemplate, new ObjectMapper(),
+                resultProcessingService, mockFighterService,
+                true, "test-key", "https://v1.mma.api-sports.io", 10, 300_000L);
+
+        Fight ufcFight = Fight.builder()
+                .id(1L).fighter1Name("Charles Oliveira").fighter2Name("Diego Lopes").build();
+        when(fightRepository.findAll()).thenReturn(List.of(ufcFight));
+        when(mockFighterService.backfillAllFightPhotos()).thenReturn(12);
+
+        String catsJson = """
+        { "errors": [], "response": ["Lightweight"] }
+        """;
+        String fightersJson = """
+        {
+          "errors": [],
+          "response": [
+            {
+              "id": 55,
+              "name": "Charles Oliveira",
+              "nickname": "Do Bronx",
+              "photo": "https://media.api-sports.io/mma/fighters/55.png",
+              "height": "5' 10\\"",
+              "weight": "155 lbs",
+              "reach": "74\\"",
+              "stance": "Orthodox",
+              "category": "Lightweight",
+              "team": { "name": "Chute Boxe Diego Lima" }
+            },
+            {
+              "id": 9999,
+              "name": "Random NonUfc RegionalGuy",
+              "photo": "https://media.api-sports.io/mma/fighters/9999.png",
+              "category": "Lightweight"
+            }
+          ]
+        }
+        """;
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("x-ratelimit-requests-remaining", "87");
+        when(apiSportsRestTemplate.getForEntity(endsWith("/categories"), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(catsJson, headers, HttpStatus.OK));
+        when(apiSportsRestTemplate.getForEntity(endsWith("/fighters?category=Lightweight"), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(fightersJson, headers, HttpStatus.OK));
+
+        ApiSportsMmaService.SyncFightersResultDto res = syncService.syncUfcFightersCatalog();
+
+        assertEquals(1, res.getCategoriesQueried());
+        assertEquals(1, res.getUfcFightersSynced());
+        assertEquals(12, res.getFightsBackfilled());
+        assertEquals(87, res.getRequestsRemaining());
+        verify(mockFighterService, times(1)).upsertFighter(
+                eq(55L), eq("Charles Oliveira"), eq("Do Bronx"),
+                eq("https://media.api-sports.io/mma/fighters/55.png"),
+                eq("5' 10\""), eq("155 lbs"), eq("74\""), eq("Orthodox"),
+                eq("Lightweight"), eq("Chute Boxe Diego Lima"), isNull(), any());
+        verify(mockFighterService, never()).upsertFighter(
+                eq(9999L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
 }

@@ -1,0 +1,302 @@
+export const dynamic = "force-dynamic";
+
+import Link from "next/link";
+import type { Route } from "next";
+import { notFound } from "next/navigation";
+import { SectionCard } from "@/components/section-card";
+import { LocalTime } from "@/components/local-time";
+import { fetchFighterProfile, FighterProfileDto } from "@/lib/api";
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function resultBadgeClasses(result: string): string {
+  switch (result) {
+    case "WIN":
+      return "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
+    case "LOSS":
+      return "bg-red-500/20 text-red-300 border-red-500/30";
+    case "DRAW":
+    case "NC":
+      return "bg-amber-500/20 text-amber-300 border-amber-500/30";
+    default:
+      return "bg-white/10 text-white/70 border-white/15";
+  }
+}
+
+export default async function FighterProfilePage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+
+  let fighter: FighterProfileDto | null = null;
+  try {
+    fighter = await fetchFighterProfile(slug);
+  } catch {
+    fighter = null;
+  }
+
+  if (!fighter) {
+    notFound();
+  }
+
+  const totalCompleted = fighter.ufcWins + fighter.ufcLosses + fighter.ufcDraws + fighter.ufcNoContests;
+  const finishRate =
+    fighter.ufcWins > 0
+      ? Math.round(((fighter.winsByKo + fighter.winsBySubmission) / fighter.ufcWins) * 100)
+      : 0;
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
+      <div className="flex items-center justify-between">
+        <Link
+          href={"/fighters" as Route}
+          className="inline-flex items-center gap-2 text-sm text-white/60 transition hover:text-white"
+        >
+          ← Back to Fighters
+        </Link>
+      </div>
+
+      {/* Hero Banner */}
+      <div className="rounded-[2rem] border border-white/10 bg-gradient-to-br from-white/8 via-white/5 to-black/40 p-6 sm:p-8">
+        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
+          {fighter.photoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={fighter.photoUrl}
+              alt={fighter.name}
+              className="h-32 w-32 sm:h-36 sm:w-36 shrink-0 rounded-full border-2 border-gold/40 bg-black/50 object-cover object-top shadow-lg"
+            />
+          ) : (
+            <div className="flex h-32 w-32 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-full border-2 border-white/15 bg-white/10 text-3xl font-bold text-white/80">
+              {getInitials(fighter.name)}
+            </div>
+          )}
+
+          <div className="flex-1 text-center sm:text-left">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              {fighter.category && (
+                <span className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-gold">
+                  {fighter.category}
+                </span>
+              )}
+              {fighter.active != null && (
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.15em] ${
+                    fighter.active
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-white/10 text-white/55"
+                  }`}
+                >
+                  {fighter.active ? "Active Roster" : "Former / Inactive"}
+                </span>
+              )}
+            </div>
+
+            <h1 className="mt-3 text-3xl sm:text-4xl font-bold text-white">{fighter.name}</h1>
+            {fighter.nickname && (
+              <p className="mt-1 text-base italic text-white/60">&ldquo;{fighter.nickname}&rdquo;</p>
+            )}
+            {fighter.teamName && (
+              <p className="mt-2 text-sm text-white/70">Gym / Team: {fighter.teamName}</p>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+              <Link
+                href={`/simulator?fighter1=${encodeURIComponent(fighter.name)}` as Route}
+                className="rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-accent/90"
+              >
+                Simulate Fight →
+              </Link>
+              {fighter.upcomingFight?.eventId && (
+                <Link
+                  href={`/events/${fighter.upcomingFight.eventId}` as Route}
+                  className="rounded-full border border-gold/40 bg-gold/10 px-5 py-2.5 text-sm font-semibold text-gold transition hover:bg-gold/20"
+                >
+                  Predict Next Fight →
+                </Link>
+              )}
+            </div>
+          </div>
+
+          {/* UFC Record Summary Pill */}
+          <div className="rounded-3xl border border-white/10 bg-black/40 px-6 py-4 text-center shrink-0">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.25em] text-white/50">UFC Record</div>
+            <div className="mt-1 text-3xl font-black text-white">
+              {fighter.ufcWins}-{fighter.ufcLosses}
+              {fighter.ufcDraws > 0 ? `-${fighter.ufcDraws}` : ""}
+            </div>
+            {fighter.ufcNoContests > 0 && (
+              <div className="text-xs text-white/50">{fighter.ufcNoContests} NC</div>
+            )}
+            {fighter.currentWinStreak > 1 && (
+              <div className="mt-2 inline-block rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                {fighter.currentWinStreak} Win Streak
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Upcoming Fight Banner */}
+      {fighter.upcomingFight && (
+        <div className="rounded-3xl border border-gold/30 bg-gold/10 p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.25em] text-gold">Upcoming Bout</p>
+            <h2 className="mt-1 text-lg font-bold text-white">
+              vs. {fighter.upcomingFight.opponentName}
+            </h2>
+            <p className="text-sm text-white/70">
+              {fighter.upcomingFight.eventName}
+              {fighter.upcomingFight.eventDate ? (
+                <>
+                  {" "}• <LocalTime dateStr={fighter.upcomingFight.eventDate} />
+                </>
+              ) : null}
+            </p>
+          </div>
+          {fighter.upcomingFight.eventId && (
+            <Link
+              href={`/events/${fighter.upcomingFight.eventId}` as Route}
+              className="rounded-2xl bg-gold px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-gold/90"
+            >
+              View Fight Card
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* Tale of the Tape + UFC Finish Breakdown */}
+      <div className="grid gap-6 md:grid-cols-2">
+        <SectionCard eyebrow="Physicals" title="Tale of the tape" description="Official fighter measurements and fighting stance.">
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { label: "Height", value: fighter.height },
+              { label: "Weight", value: fighter.weight },
+              { label: "Reach", value: fighter.reach },
+              { label: "Stance", value: fighter.stance },
+            ].map((item) => (
+              <div key={item.label} className="rounded-2xl border border-white/10 bg-black/30 p-4">
+                <div className="text-xs uppercase tracking-[0.2em] text-white/45">{item.label}</div>
+                <div className="mt-1 text-lg font-semibold text-white">{item.value || "—"}</div>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+
+        <SectionCard
+          eyebrow="UFC Analytics"
+          title="Finish breakdown"
+          description={`Computed from ${totalCompleted} recorded UFC bout${totalCompleted === 1 ? "" : "s"} in FightPicks.`}
+        >
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="text-xs uppercase tracking-[0.15em] text-white/45">KO / TKO</div>
+              <div className="mt-1 text-2xl font-bold text-white">{fighter.winsByKo}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="text-xs uppercase tracking-[0.15em] text-white/45">Submissions</div>
+              <div className="mt-1 text-2xl font-bold text-white">{fighter.winsBySubmission}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="text-xs uppercase tracking-[0.15em] text-white/45">Decisions</div>
+              <div className="mt-1 text-2xl font-bold text-white">{fighter.winsByDecision}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="text-xs uppercase tracking-[0.15em] text-white/45">Finish Rate</div>
+              <div className="mt-1 text-2xl font-bold text-gold">{finishRate}%</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="text-xs uppercase tracking-[0.15em] text-white/45">Win Streak</div>
+              <div className="mt-1 text-2xl font-bold text-white">{fighter.currentWinStreak}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
+              <div className="text-xs uppercase tracking-[0.15em] text-white/45">Best Streak</div>
+              <div className="mt-1 text-2xl font-bold text-white">{fighter.longestWinStreak}</div>
+            </div>
+          </div>
+        </SectionCard>
+      </div>
+
+      {/* UFC Fight History */}
+      <SectionCard eyebrow="History" title="UFC Fight Log" description="Recorded bouts, results, methods, and judges' scorecards.">
+        {fighter.fightHistory.length === 0 ? (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-6 text-sm text-white/60">
+            No completed UFC bouts recorded in the database yet.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {fighter.fightHistory.map((bout) => (
+              <div
+                key={bout.fightId}
+                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold uppercase tracking-wider shrink-0 ${resultBadgeClasses(
+                      bout.result
+                    )}`}
+                  >
+                    {bout.result}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-white/55">vs.</span>
+                      {bout.opponentSlug ? (
+                        <Link
+                          href={`/fighters/${bout.opponentSlug}` as Route}
+                          className="font-semibold text-white hover:text-gold hover:underline transition"
+                        >
+                          {bout.opponentName}
+                        </Link>
+                      ) : (
+                        <span className="font-semibold text-white">{bout.opponentName}</span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs text-white/55">
+                      {bout.eventId ? (
+                        <Link href={`/events/${bout.eventId}` as Route} className="hover:text-white hover:underline">
+                          {bout.eventName}
+                        </Link>
+                      ) : (
+                        bout.eventName
+                      )}
+                      {bout.eventDate && (
+                        <>
+                          {" "}• <LocalTime dateStr={bout.eventDate} />
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-right text-xs text-white/75">
+                  <div className="font-medium text-white">
+                    {bout.method || "—"}
+                    {bout.methodDetail ? ` (${bout.methodDetail})` : ""}
+                  </div>
+                  {(bout.round || bout.time) && (
+                    <div className="text-white/55">
+                      {bout.round ? `R${bout.round}` : ""}
+                      {bout.round && bout.time ? " • " : ""}
+                      {bout.time ?? ""}
+                    </div>
+                  )}
+                  {bout.scorecard && (
+                    <div className="mt-0.5 text-[11px] text-gold/80">{bout.scorecard}</div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+    </div>
+  );
+}

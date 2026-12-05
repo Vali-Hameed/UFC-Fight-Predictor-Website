@@ -2,6 +2,7 @@ package com.valihameed.ufcfightpredictor.scraper;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.valihameed.ufcfightpredictor.fighters.FighterService;
 import com.valihameed.ufcfightpredictor.models.Event;
 import com.valihameed.ufcfightpredictor.models.Fight;
 import com.valihameed.ufcfightpredictor.repository.EventRepository;
@@ -20,7 +21,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -38,6 +44,7 @@ public class ApiSportsMmaService {
     private final RestTemplate apiSportsRestTemplate;
     private final ObjectMapper objectMapper;
     private final ResultProcessingService resultProcessingService;
+    private final FighterService fighterService;
 
     private final boolean enabled;
     private final String apiKey;
@@ -84,6 +91,19 @@ public class ApiSportsMmaService {
         private String lastError;
     }
 
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class SyncFightersResultDto {
+        private int categoriesQueried;
+        private int ufcFightersSynced;
+        private int fightsBackfilled;
+        private Integer requestsRemaining;
+        private boolean planBlocked;
+        private String lastError;
+    }
+
     @Autowired
     public ApiSportsMmaService(
             EventRepository eventRepository,
@@ -91,6 +111,7 @@ public class ApiSportsMmaService {
             @Qualifier("apiSportsRestTemplate") RestTemplate apiSportsRestTemplate,
             ObjectMapper objectMapper,
             ResultProcessingService resultProcessingService,
+            FighterService fighterService,
             @Value("${api-sports.enabled:false}") boolean enabled,
             @Value("${api-sports.api-key:}") String apiKey,
             @Value("${api-sports.base-url:https://v1.mma.api-sports.io}") String baseUrl,
@@ -102,6 +123,7 @@ public class ApiSportsMmaService {
         this.apiSportsRestTemplate = apiSportsRestTemplate;
         this.objectMapper = objectMapper;
         this.resultProcessingService = resultProcessingService;
+        this.fighterService = fighterService;
         this.enabled = enabled;
         this.apiKey = apiKey != null ? apiKey.trim() : "";
         this.baseUrl = baseUrl != null ? baseUrl.replaceAll("/+$", "") : "https://v1.mma.api-sports.io";
@@ -121,7 +143,23 @@ public class ApiSportsMmaService {
             String baseUrl,
             int minRemainingQuota,
             long livePollIntervalMs) {
-        this(eventRepository, fightRepository, apiSportsRestTemplate, objectMapper, resultProcessingService,
+        this(eventRepository, fightRepository, apiSportsRestTemplate, objectMapper, resultProcessingService, null,
+                enabled, apiKey, baseUrl, minRemainingQuota, livePollIntervalMs, 1);
+    }
+
+    ApiSportsMmaService(
+            EventRepository eventRepository,
+            FightRepository fightRepository,
+            RestTemplate apiSportsRestTemplate,
+            ObjectMapper objectMapper,
+            ResultProcessingService resultProcessingService,
+            FighterService fighterService,
+            boolean enabled,
+            String apiKey,
+            String baseUrl,
+            int minRemainingQuota,
+            long livePollIntervalMs) {
+        this(eventRepository, fightRepository, apiSportsRestTemplate, objectMapper, resultProcessingService, fighterService,
                 enabled, apiKey, baseUrl, minRemainingQuota, livePollIntervalMs, 1);
     }
 
@@ -504,6 +542,197 @@ public class ApiSportsMmaService {
                 .build();
     }
 
+    /**
+     * One-off UFC fighter catalog sync (~13 API calls: GET /categories + GET /fighters?category=<division>).
+     * Strictly imports fighters present in Postgres fights table or data/fighters.json, then backfills all existing fights.
+     */
+    public SyncFightersResultDto syncUfcFightersCatalog() {
+        resetDailyStateIfNewUtcDay();
+        if (!isConfigured()) {
+            return SyncFightersResultDto.builder()
+                    .lastError("API_SPORTS_KEY is not configured.")
+                    .build();
+        }
+        if (fighterService == null) {
+            return SyncFightersResultDto.builder()
+                    .lastError("FighterService is unavailable.")
+                    .build();
+        }
+        if (requestsRemaining != null && requestsRemaining < minRemainingQuota) {
+            return SyncFightersResultDto.builder()
+                    .requestsRemaining(requestsRemaining)
+                    .planBlocked(planBlocked)
+                    .lastError("Remaining daily quota (" + requestsRemaining + ") is below safety buffer (" + minRemainingQuota + ").")
+                    .build();
+        }
+
+        // 1. Collect known UFC fighters from Postgres fights + data/fighters.json (Active vs Inactive)
+        Map<String, String> knownNormalizedToDisplay = new LinkedHashMap<>();
+        Map<String, Boolean> knownActiveStatus = new HashMap<>();
+        List<String> knownDisplayNames = new ArrayList<>();
+
+        for (Fight f : fightRepository.findAll()) {
+            registerKnownFighter(f.getFighter1Name(), null, knownNormalizedToDisplay, knownActiveStatus, knownDisplayNames);
+            registerKnownFighter(f.getFighter2Name(), null, knownNormalizedToDisplay, knownActiveStatus, knownDisplayNames);
+        }
+        loadRosterJsonFighters(knownNormalizedToDisplay, knownActiveStatus, knownDisplayNames);
+
+        // 2. Fetch weight-class categories (1 API call)
+        JsonNode catRoot = fetchJson("/categories");
+        if (catRoot == null || !catRoot.path("response").isArray()) {
+            return SyncFightersResultDto.builder()
+                    .categoriesQueried(0)
+                    .ufcFightersSynced(0)
+                    .fightsBackfilled(0)
+                    .requestsRemaining(requestsRemaining)
+                    .planBlocked(planBlocked)
+                    .lastError(lastError != null ? lastError : "Could not load categories from API-Sports.")
+                    .build();
+        }
+
+        int categoriesQueried = 0;
+        int fightersSynced = 0;
+
+        for (JsonNode catNode : catRoot.path("response")) {
+            String category = catNode.isTextual() ? catNode.asText("") : catNode.path("name").asText("");
+            if (category == null || category.isBlank()) continue;
+
+            if (requestsRemaining != null && requestsRemaining < minRemainingQuota) {
+                log.warn("Stopping fighter sync early to preserve daily quota buffer (remaining={})", requestsRemaining);
+                break;
+            }
+
+            String encodedCat = UriUtils.encodeQueryParam(category, StandardCharsets.UTF_8);
+            JsonNode fightersRoot = fetchJson("/fighters?category=" + encodedCat);
+            categoriesQueried++;
+            if (fightersRoot == null || !fightersRoot.path("response").isArray()) {
+                continue;
+            }
+
+            for (JsonNode fNode : fightersRoot.path("response")) {
+                String apiName = fNode.path("name").asText("").trim();
+                if (apiName.isBlank()) continue;
+
+                String matchedUfcName = matchKnownUfcFighter(apiName, knownNormalizedToDisplay, knownDisplayNames);
+                if (matchedUfcName == null) {
+                    continue; // Strictly UFC fighters only
+                }
+
+                long apiId = fNode.path("id").asLong(0L);
+                String nickname = cleanNullableText(fNode.path("nickname").asText(""));
+                String photoUrl = cleanLogoUrl(fNode.path("photo").asText(""));
+                if (photoUrl == null) {
+                    photoUrl = cleanLogoUrl(fNode.path("logo").asText(""));
+                }
+                String height = cleanNullableText(fNode.path("height").asText(""));
+                String weight = cleanNullableText(fNode.path("weight").asText(""));
+                String reach = cleanNullableText(fNode.path("reach").asText(""));
+                String stance = cleanNullableText(fNode.path("stance").asText(""));
+                String catVal = cleanNullableText(fNode.path("category").asText(""));
+                if (catVal == null) catVal = category;
+                String teamName = cleanNullableText(fNode.path("team").path("name").asText(""));
+                String gender = cleanNullableText(fNode.path("gender").asText(""));
+                Boolean active = knownActiveStatus.get(FighterService.normalizeName(matchedUfcName));
+
+                fighterService.upsertFighter(
+                        apiId > 0 ? apiId : null,
+                        matchedUfcName,
+                        nickname,
+                        photoUrl,
+                        height,
+                        weight,
+                        reach,
+                        stance,
+                        catVal,
+                        teamName,
+                        gender,
+                        active
+                );
+                fightersSynced++;
+            }
+        }
+
+        // 3. Immediately backfill all existing fights in Postgres with newly cached headshots (0 API calls)
+        int fightsBackfilled = fighterService.backfillAllFightPhotos();
+        log.info("API-Sports UFC fighter catalog sync complete: categories={}, ufcFightersSynced={}, fightsBackfilled={}, remainingQuota={}",
+                categoriesQueried, fightersSynced, fightsBackfilled, requestsRemaining);
+
+        return SyncFightersResultDto.builder()
+                .categoriesQueried(categoriesQueried)
+                .ufcFightersSynced(fightersSynced)
+                .fightsBackfilled(fightsBackfilled)
+                .requestsRemaining(requestsRemaining)
+                .planBlocked(planBlocked)
+                .lastError(lastError)
+                .build();
+    }
+
+    private void registerKnownFighter(
+            String name,
+            Boolean active,
+            Map<String, String> knownNormalizedToDisplay,
+            Map<String, Boolean> knownActiveStatus,
+            List<String> knownDisplayNames) {
+        if (name == null || name.isBlank()) return;
+        String trimmed = name.trim();
+        String norm = FighterService.normalizeName(trimmed);
+        if (norm.isBlank()) return;
+        if (!knownNormalizedToDisplay.containsKey(norm)) {
+            knownNormalizedToDisplay.put(norm, trimmed);
+            knownDisplayNames.add(trimmed);
+        }
+        if (active != null) {
+            knownActiveStatus.put(norm, active);
+        }
+    }
+
+    private void loadRosterJsonFighters(
+            Map<String, String> knownNormalizedToDisplay,
+            Map<String, Boolean> knownActiveStatus,
+            List<String> knownDisplayNames) {
+        try {
+            Path path = Paths.get("data/fighters.json");
+            if (!Files.exists(path)) return;
+            JsonNode root = objectMapper.readTree(Files.readString(path));
+            for (String statusKey : List.of("Active", "Inactive")) {
+                boolean isActive = "Active".equals(statusKey);
+                JsonNode group = root.path(statusKey);
+                if (!group.isObject()) continue;
+                Iterator<Map.Entry<String, JsonNode>> fields = group.fields();
+                while (fields.hasNext()) {
+                    JsonNode arr = fields.next().getValue();
+                    if (!arr.isArray()) continue;
+                    for (JsonNode n : arr) {
+                        registerKnownFighter(n.asText(""), isActive, knownNormalizedToDisplay, knownActiveStatus, knownDisplayNames);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not read data/fighters.json during UFC roster filter load: {}", e.getMessage());
+        }
+    }
+
+    private String matchKnownUfcFighter(
+            String apiName,
+            Map<String, String> knownNormalizedToDisplay,
+            List<String> knownDisplayNames) {
+        String norm = FighterService.normalizeName(apiName);
+        String exact = knownNormalizedToDisplay.get(norm);
+        if (exact != null) return exact;
+        for (String known : knownDisplayNames) {
+            if (ScraperUtils.isMatch(known, apiName)) {
+                return known;
+            }
+        }
+        return null;
+    }
+
+    private String cleanNullableText(String val) {
+        if (val == null) return null;
+        String t = val.trim();
+        return (t.isBlank() || "null".equalsIgnoreCase(t) || "n/a".equalsIgnoreCase(t)) ? null : t;
+    }
+
     private boolean applyEnrichmentFromApiFights(List<Fight> dbFights, List<JsonNode> apiFights) {
         boolean anyChanged = false;
         for (JsonNode apiFight : apiFights) {
@@ -683,12 +912,20 @@ public class ApiSportsMmaService {
 
         String f1Img = null;
         String f2Img = null;
+        Long f1ApiId = null;
+        Long f2ApiId = null;
+        long firstApiId = fightersNode.path("first").path("id").asLong(0L);
+        long secondApiId = fightersNode.path("second").path("id").asLong(0L);
         if (ScraperUtils.isMatch(fight.getFighter1Name(), firstName)) {
             f1Img = firstLogo;
             f2Img = secondLogo;
+            f1ApiId = firstApiId > 0 ? firstApiId : null;
+            f2ApiId = secondApiId > 0 ? secondApiId : null;
         } else if (ScraperUtils.isMatch(fight.getFighter1Name(), secondName)) {
             f1Img = secondLogo;
             f2Img = firstLogo;
+            f1ApiId = secondApiId > 0 ? secondApiId : null;
+            f2ApiId = firstApiId > 0 ? firstApiId : null;
         }
 
         boolean changed = false;
@@ -699,6 +936,11 @@ public class ApiSportsMmaService {
         if (f2Img != null && !f2Img.equals(fight.getFighter2ImageUrl())) {
             fight.setFighter2ImageUrl(f2Img);
             changed = true;
+        }
+        // Auto-cache fighter headshots into permanent fighters table for future cards
+        if (fighterService != null) {
+            if (f1Img != null) fighterService.cacheFighterPhoto(f1ApiId, fight.getFighter1Name(), f1Img, fight.getWeightClass());
+            if (f2Img != null) fighterService.cacheFighterPhoto(f2ApiId, fight.getFighter2Name(), f2Img, fight.getWeightClass());
         }
         return changed;
     }

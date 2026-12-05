@@ -12,6 +12,7 @@ import {
   mergeDuplicateEvents,
   ScrapeLogDto,
   triggerApiSportsEnrich,
+  triggerSyncAllFighters,
   warnUser,
   banUser,
   unbanUser,
@@ -34,6 +35,7 @@ export default function AdminPage() {
   const [mergingEvents, setMergingEvents] = useState(false);
   const [apiSportsStatus, setApiSportsStatus] = useState<ApiSportsStatusDto | null>(null);
   const [enrichingApiSports, setEnrichingApiSports] = useState(false);
+  const [syncingFighters, setSyncingFighters] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({});
   const [selectedLogs, setSelectedLogs] = useState<Set<number>>(new Set());
 
@@ -103,6 +105,29 @@ export default function AdminPage() {
       toast.success("Refreshed API-Sports quota status.");
     } catch {
       toast.error("Could not load API-Sports status.");
+    }
+  };
+
+  const handleSyncAllFighters = async () => {
+    if (!token) return;
+    if (!confirm("Sync all UFC fighter profiles & headshots from API-Sports (~13 API requests) and backfill all existing fight cards?")) {
+      return;
+    }
+    setSyncingFighters(true);
+    try {
+      const res = await triggerSyncAllFighters(token);
+      if (res.lastError && res.ufcFightersSynced === 0) {
+        toast.error(res.lastError);
+      } else {
+        toast.success(
+          `Synced ${res.ufcFightersSynced} UFC fighters across ${res.categoriesQueried} divisions and backfilled ${res.fightsBackfilled} fights.${res.requestsRemaining != null ? ` Quota left: ${res.requestsRemaining}` : ""}`
+        );
+      }
+      await loadApiSportsStatus().catch(() => {});
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to sync UFC fighters.");
+    } finally {
+      setSyncingFighters(false);
     }
   };
 
@@ -490,6 +515,14 @@ export default function AdminPage() {
                   className="rounded-xl bg-accent/80 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   {enrichingApiSports ? "Syncing..." : "Sync Fighter Photos"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSyncAllFighters}
+                  disabled={syncingFighters || !apiSportsStatus?.configured}
+                  className="rounded-xl border border-gold/40 bg-gold/15 px-3.5 py-2 text-xs font-semibold text-gold transition hover:bg-gold/25 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  {syncingFighters ? "Syncing Roster..." : "Sync All UFC Fighters (~13 req)"}
                 </button>
               </div>
             </div>
