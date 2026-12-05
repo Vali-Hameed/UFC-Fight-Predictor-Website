@@ -160,6 +160,24 @@ public class FighterService {
     }
 
     /**
+     * Strict fighter name match safe across large global MMA catalogs (no first-initial-only collisions).
+     * Matches on exact normalized name, space-less compact name (O'Malley <-> OMalley), or exact multi-word token set (Zhang Weili <-> Weili Zhang).
+     */
+    public static boolean isStrictNameMatch(String a, String b) {
+        String normA = normalizeName(a);
+        String normB = normalizeName(b);
+        if (normA.isBlank() || normB.isBlank()) return false;
+        if (normA.equals(normB)) return true;
+        if (normA.replace(" ", "").equals(normB.replace(" ", ""))) return true;
+        String[] partsA = normA.split(" ");
+        String[] partsB = normB.split(" ");
+        if (partsA.length >= 2 && partsA.length == partsB.length) {
+            return new HashSet<>(Arrays.asList(partsA)).equals(new HashSet<>(Arrays.asList(partsB)));
+        }
+        return false;
+    }
+
+    /**
      * Upserts a fighter into the permanent fighters table. Preserves existing non-null fields if incoming values are blank.
      */
     @Transactional
@@ -381,17 +399,26 @@ public class FighterService {
         if (fighterOpt.isEmpty()) {
             fighterOpt = fighterRepository.findByNameIgnoreCase(slugOrName.trim());
         }
+        if (fighterOpt.isEmpty()) {
+            String compactQuery = queryNorm.replace(" ", "");
+            for (Fighter f : fighterRepository.findAll()) {
+                if (f.getNormalizedName() != null && f.getNormalizedName().replace(" ", "").equals(compactQuery)) {
+                    fighterOpt = Optional.of(f);
+                    break;
+                }
+            }
+        }
 
         Fighter fighter = fighterOpt.orElse(null);
         String targetName = fighter != null ? fighter.getName() : slugOrName.replace('-', ' ').trim();
 
-        // Find all fights involving this fighter (exact query first, plus fuzzy fallback if needed)
+        // Find all fights involving this fighter (exact query first, plus strict normalized fallback if needed)
         List<Fight> matchingFights = new ArrayList<>(
                 fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(targetName, targetName));
 
         if (matchingFights.isEmpty()) {
             for (Fight f : fightRepository.findAll()) {
-                if (ScraperUtils.isMatch(f.getFighter1Name(), targetName) || ScraperUtils.isMatch(f.getFighter2Name(), targetName)) {
+                if (isStrictNameMatch(f.getFighter1Name(), targetName) || isStrictNameMatch(f.getFighter2Name(), targetName)) {
                     matchingFights.add(f);
                 }
             }
@@ -584,7 +611,7 @@ public class FighterService {
         String exact = exactPhotoMap.get(norm);
         if (exact != null) return exact;
         for (Fighter f : cachedFighters) {
-            if (hasText(f.getPhotoUrl()) && ScraperUtils.isMatch(fighterName, f.getName())) {
+            if (hasText(f.getPhotoUrl()) && isStrictNameMatch(fighterName, f.getName())) {
                 return f.getPhotoUrl();
             }
         }

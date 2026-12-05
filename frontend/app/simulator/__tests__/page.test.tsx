@@ -8,6 +8,8 @@ const mockFetchFighterPhotos = jest.fn();
 jest.mock("@/lib/api", () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
   fetchFighterPhotos: (...args: unknown[]) => mockFetchFighterPhotos(...args),
+  normalizeFighterName: (name: string) =>
+    name.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim().replace(/\s+/g, " "),
   toFighterSlug: (name: string) =>
     name.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim().replace(/\s+/g, "-"),
   ApiResponseError: class extends Error {

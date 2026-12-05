@@ -4,7 +4,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import type { Route } from "next";
-import { apiFetch, ApiResponseError, fetchFighterPhotos, FighterQuickDto, toFighterSlug } from "@/lib/api";
+import { apiFetch, ApiResponseError, fetchFighterPhotos, FighterQuickDto, normalizeFighterName, toFighterSlug } from "@/lib/api";
 
 function getSimulatorInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -210,14 +210,7 @@ export default function SimulatorPage() {
   const lookupFighterInfo = (name: string): FighterQuickDto | undefined => {
     if (!name) return undefined;
     if (fighterPhotos[name]) return fighterPhotos[name];
-    const norm = name
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9\s]/g, " ")
-      .toLowerCase()
-      .trim()
-      .replace(/\s+/g, " ");
-    return fighterPhotos[norm];
+    return fighterPhotos[normalizeFighterName(name)];
   };
   
   const [result, setResult] = useState<{

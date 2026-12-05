@@ -633,16 +633,30 @@ export type FighterDirectoryPageDto = {
   categories: string[];
 };
 
-export function toFighterSlug(name: string | null | undefined): string {
-  if (!name) return "unknown-fighter";
-  const normalized = name
+export function normalizeFighterName(name: string | null | undefined): string {
+  if (!name) return "";
+  const transliterated = name
+    .replace(/ł/g, "l").replace(/Ł/g, "L")
+    .replace(/ø/g, "o").replace(/Ø/g, "O")
+    .replace(/đ/g, "d").replace(/Đ/g, "D")
+    .replace(/ð/g, "d").replace(/Ð/g, "D")
+    .replace(/þ/g, "th").replace(/Þ/g, "Th")
+    .replace(/ß/g, "ss")
+    .replace(/æ/g, "ae").replace(/Æ/g, "Ae")
+    .replace(/œ/g, "oe").replace(/Œ/g, "Oe");
+  return transliterated
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’`]/g, "")
     .replace(/[^a-zA-Z0-9\s]/g, " ")
     .toLowerCase()
     .trim()
-    .replace(/\s+/g, "-");
-  return normalized || "unknown-fighter";
+    .replace(/\s+/g, " ");
+}
+
+export function toFighterSlug(name: string | null | undefined): string {
+  const normalized = normalizeFighterName(name);
+  return normalized ? normalized.replace(/\s+/g, "-") : "unknown-fighter";
 }
 
 export async function fetchFighterDirectory(params: {

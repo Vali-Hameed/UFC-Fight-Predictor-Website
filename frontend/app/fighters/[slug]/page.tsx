@@ -5,14 +5,8 @@ import type { Route } from "next";
 import { notFound } from "next/navigation";
 import { SectionCard } from "@/components/section-card";
 import { LocalTime } from "@/components/local-time";
+import { FighterHeroAvatar } from "@/components/fighter-hero-avatar";
 import { fetchFighterProfile, FighterProfileDto } from "@/lib/api";
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 function resultBadgeClasses(result: string): string {
   switch (result) {
@@ -66,18 +60,7 @@ export default async function FighterProfilePage({
       {/* Hero Banner */}
       <div className="rounded-[2rem] border border-white/10 bg-gradient-to-br from-white/8 via-white/5 to-black/40 p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
-          {fighter.photoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={fighter.photoUrl}
-              alt={fighter.name}
-              className="h-32 w-32 sm:h-36 sm:w-36 shrink-0 rounded-full border-2 border-gold/40 bg-black/50 object-cover object-top shadow-lg"
-            />
-          ) : (
-            <div className="flex h-32 w-32 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-full border-2 border-white/15 bg-white/10 text-3xl font-bold text-white/80">
-              {getInitials(fighter.name)}
-            </div>
-          )}
+          <FighterHeroAvatar name={fighter.name} photoUrl={fighter.photoUrl} />
 
           <div className="flex-1 text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">

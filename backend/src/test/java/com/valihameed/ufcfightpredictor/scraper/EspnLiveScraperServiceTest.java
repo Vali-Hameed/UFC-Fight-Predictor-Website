@@ -329,12 +329,12 @@ class EspnLiveScraperServiceTest {
         // First poll fails ESPN and immediately triggers fallback
         espnLiveScraperService.pollLiveEvents();
         verify(fallbackRestTemplate, times(1))
-                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+                .postForEntity(argThat((java.net.URI u) -> u != null && u.toString().contains("/trigger/live")), isNull(), eq(String.class));
 
         // Second poll immediately after is in ESPN backoff AND within 2-min fallback throttle -> no duplicate trigger
         espnLiveScraperService.pollLiveEvents();
         verify(fallbackRestTemplate, times(1))
-                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+                .postForEntity(argThat((java.net.URI u) -> u != null && u.toString().contains("/trigger/live")), isNull(), eq(String.class));
     }
 
     @Test
@@ -367,7 +367,7 @@ class EspnLiveScraperServiceTest {
 
         verify(espnRestTemplate, times(1)).getForObject(anyString(), eq(String.class));
         verify(fallbackRestTemplate, times(1))
-                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+                .postForEntity(argThat((java.net.URI u) -> u != null && u.toString().contains("/trigger/live")), isNull(), eq(String.class));
     }
 
     @Test
@@ -395,7 +395,7 @@ class EspnLiveScraperServiceTest {
         serviceWithTier2.pollLiveEvents();
 
         verify(mockApiSports, times(1)).pollLiveEvents(anyList());
-        verify(fallbackRestTemplate, never()).postForEntity(anyString(), any(), eq(String.class));
+        verify(fallbackRestTemplate, never()).postForEntity(any(java.net.URI.class), any(), eq(String.class));
     }
 
     @Test
@@ -424,6 +424,6 @@ class EspnLiveScraperServiceTest {
 
         verify(mockApiSports, times(1)).pollLiveEvents(anyList());
         verify(fallbackRestTemplate, times(1))
-                .postForEntity(contains("/trigger/live"), isNull(), eq(String.class));
+                .postForEntity(argThat((java.net.URI u) -> u != null && u.toString().contains("/trigger/live")), isNull(), eq(String.class));
     }
 }

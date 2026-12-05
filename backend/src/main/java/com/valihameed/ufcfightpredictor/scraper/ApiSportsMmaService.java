@@ -33,6 +33,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Service
@@ -63,6 +64,7 @@ public class ApiSportsMmaService {
     private boolean planBlocked = false;
     private String lastError;
     private long lastLivePollSuccessEpochMs = 0;
+    private final AtomicBoolean fighterSyncRunning = new AtomicBoolean(false);
 
     @Data
     @Builder
@@ -566,6 +568,21 @@ public class ApiSportsMmaService {
                     .lastError("Remaining daily quota (" + requestsRemaining + ") is below safety buffer (" + minRemainingQuota + ").")
                     .build();
         }
+        if (!fighterSyncRunning.compareAndSet(false, true)) {
+            return SyncFightersResultDto.builder()
+                    .requestsRemaining(requestsRemaining)
+                    .planBlocked(planBlocked)
+                    .lastError("Fighter catalog sync is already in progress.")
+                    .build();
+        }
+        try {
+            return doSyncUfcFightersCatalog();
+        } finally {
+            fighterSyncRunning.set(false);
+        }
+    }
+
+    private SyncFightersResultDto doSyncUfcFightersCatalog() {
 
         // 1. Collect known UFC fighters from Postgres fights + data/fighters.json (Active vs Inactive)
         Map<String, String> knownNormalizedToDisplay = new LinkedHashMap<>();
@@ -730,7 +747,7 @@ public class ApiSportsMmaService {
         String exact = knownNormalizedToDisplay.get(norm);
         if (exact != null) return exact;
         for (String known : knownDisplayNames) {
-            if (ScraperUtils.isMatch(known, apiName)) {
+            if (FighterService.isStrictNameMatch(known, apiName)) {
                 return known;
             }
         }

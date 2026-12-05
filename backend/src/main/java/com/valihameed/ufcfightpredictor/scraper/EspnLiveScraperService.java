@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -250,12 +252,14 @@ public class EspnLiveScraperService {
         lastFallbackScrapeEpochMs = now;
         for (Event liveEvent : liveEvents) {
             try {
-                String url = UriComponentsBuilder.fromHttpUrl(scraperUrl)
+                URI uri = UriComponentsBuilder.fromHttpUrl(scraperUrl)
                         .path("/trigger/live")
                         .queryParam("eventName", liveEvent.getName())
-                        .toUriString();
-                log.info("ESPN unavailable — triggering ufc-scraper live fallback for '{}' at {}", liveEvent.getName(), url);
-                fallbackRestTemplate.postForEntity(url, null, String.class);
+                        .encode(StandardCharsets.UTF_8)
+                        .build()
+                        .toUri();
+                log.info("ESPN unavailable — triggering ufc-scraper live fallback for '{}' at {}", liveEvent.getName(), uri);
+                fallbackRestTemplate.postForEntity(uri, null, String.class);
             } catch (Exception ex) {
                 log.error("Failed to trigger ufc-scraper live fallback for '{}': {}", liveEvent.getName(), ex.getMessage());
             }

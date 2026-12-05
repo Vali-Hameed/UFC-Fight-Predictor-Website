@@ -44,6 +44,15 @@ class FighterServiceTest {
     }
 
     @Test
+    void isStrictNameMatch_PreventsFirstInitialFalsePositivesAcrossCatalog() {
+        assertTrue(FighterService.isStrictNameMatch("Sean O'Malley", "Sean OMalley"));
+        assertTrue(FighterService.isStrictNameMatch("Zhang Weili", "Weili Zhang"));
+        assertTrue(FighterService.isStrictNameMatch("Jan Błachowicz", "Jan Blachowicz"));
+        assertFalse(FighterService.isStrictNameMatch("Alex Pereira", "Alberto Pereira"));
+        assertFalse(FighterService.isStrictNameMatch("Jean Silva", "Joaquim Silva"));
+    }
+
+    @Test
     void getDirectory_NormalizesSpecialCharactersInSearchQuery() {
         when(fighterRepository.searchFighters(
                 eq("Błachowicz"), eq("blachowicz"), eq("blachowicz"), isNull(), eq(true), any()))

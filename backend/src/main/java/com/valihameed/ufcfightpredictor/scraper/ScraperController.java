@@ -317,8 +317,12 @@ public class ScraperController {
         
         // Auto-populate cached fighter headshots on all upserted fights (0 API calls)
         if (fighterService != null && !savedFights.isEmpty()) {
-            if (fighterService.populateMissingFightPhotos(savedFights)) {
-                fightRepository.saveAll(savedFights);
+            try {
+                if (fighterService.populateMissingFightPhotos(savedFights)) {
+                    fightRepository.saveAll(savedFights);
+                }
+            } catch (Exception ex) {
+                // Never fail fight upsert because of optional photo enrichment
             }
         }
 
