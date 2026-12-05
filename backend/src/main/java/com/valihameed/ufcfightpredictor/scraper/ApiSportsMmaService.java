@@ -32,7 +32,6 @@ import java.util.*;
 public class ApiSportsMmaService {
 
     private static final int MAX_DAILY_ENRICH_EVENTS = 3;
-    private static final int ENRICH_LOOKAHEAD_DAYS = 14;
 
     private final EventRepository eventRepository;
     private final FightRepository fightRepository;
@@ -45,6 +44,7 @@ public class ApiSportsMmaService {
     private final String baseUrl;
     private final int minRemainingQuota;
     private final long livePollIntervalMs;
+    private final int enrichLookaheadDays;
 
     // --- Quota & resilience state (auto-resets at 00:00 UTC) ---
     private LocalDate quotaDateUtc = LocalDate.now(ZoneOffset.UTC);
@@ -95,7 +95,8 @@ public class ApiSportsMmaService {
             @Value("${api-sports.api-key:}") String apiKey,
             @Value("${api-sports.base-url:https://v1.mma.api-sports.io}") String baseUrl,
             @Value("${api-sports.min-remaining-quota:10}") int minRemainingQuota,
-            @Value("${api-sports.live-poll-interval-ms:300000}") long livePollIntervalMs) {
+            @Value("${api-sports.live-poll-interval-ms:300000}") long livePollIntervalMs,
+            @Value("${api-sports.enrich-lookahead-days:1}") int enrichLookaheadDays) {
         this.eventRepository = eventRepository;
         this.fightRepository = fightRepository;
         this.apiSportsRestTemplate = apiSportsRestTemplate;
@@ -106,6 +107,22 @@ public class ApiSportsMmaService {
         this.baseUrl = baseUrl != null ? baseUrl.replaceAll("/+$", "") : "https://v1.mma.api-sports.io";
         this.minRemainingQuota = minRemainingQuota;
         this.livePollIntervalMs = livePollIntervalMs;
+        this.enrichLookaheadDays = Math.max(0, enrichLookaheadDays);
+    }
+
+    ApiSportsMmaService(
+            EventRepository eventRepository,
+            FightRepository fightRepository,
+            RestTemplate apiSportsRestTemplate,
+            ObjectMapper objectMapper,
+            ResultProcessingService resultProcessingService,
+            boolean enabled,
+            String apiKey,
+            String baseUrl,
+            int minRemainingQuota,
+            long livePollIntervalMs) {
+        this(eventRepository, fightRepository, apiSportsRestTemplate, objectMapper, resultProcessingService,
+                enabled, apiKey, baseUrl, minRemainingQuota, livePollIntervalMs, 1);
     }
 
     private void resetDailyStateIfNewUtcDay() {
@@ -386,20 +403,23 @@ public class ApiSportsMmaService {
                     .build();
         }
 
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        OffsetDateTime cutoff = now.plusDays(ENRICH_LOOKAHEAD_DAYS);
+        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        LocalDate earliestDate = todayUtc.minusDays(1);
+        LocalDate latestDate = todayUtc.plusDays(enrichLookaheadDays);
 
-        List<Event> upcoming = eventRepository.findByStatus("UPCOMING");
-        upcoming.sort(Comparator.comparing(e -> e.getEventDate() != null ? e.getEventDate() : OffsetDateTime.MAX));
+        List<Event> candidateEvents = new ArrayList<>(eventRepository.findByStatus("UPCOMING"));
+        candidateEvents.addAll(eventRepository.findByStatus("COMPLETED"));
+        candidateEvents.sort(Comparator.comparing(e -> e.getEventDate() != null ? e.getEventDate() : OffsetDateTime.MAX));
 
         int eventsChecked = 0;
         int fightsUpdated = 0;
         Set<LocalDate> queriedDates = new HashSet<>();
 
-        for (Event event : upcoming) {
+        for (Event event : candidateEvents) {
             if (eventsChecked >= MAX_DAILY_ENRICH_EVENTS) break;
             if (event.getEventDate() == null) continue;
-            if (event.getEventDate().isBefore(now.minusHours(12)) || event.getEventDate().isAfter(cutoff)) continue;
+            LocalDate dateUtc = event.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
+            if (dateUtc.isBefore(earliestDate) || dateUtc.isAfter(latestDate)) continue;
 
             List<Fight> dbFights = fightRepository.findByEventIdOrderByFightOrderAsc(event.getId());
             boolean needsEnrichment = dbFights.stream()
@@ -407,7 +427,6 @@ public class ApiSportsMmaService {
                             && (f.getFighter1ImageUrl() == null || f.getFighter2ImageUrl() == null || f.getApiSportsFightId() == null));
             if (!needsEnrichment) continue;
 
-            LocalDate dateUtc = event.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
             if (!queriedDates.add(dateUtc)) continue;
 
             if (requestsRemaining != null && requestsRemaining < minRemainingQuota) {
@@ -534,7 +553,11 @@ public class ApiSportsMmaService {
         String errorText = errors.toString();
         lastError = errorText;
         String lower = errorText.toLowerCase(Locale.ROOT);
-        if (lower.contains("free plan") || lower.contains("do not have access") || errors.has("plan")) {
+        boolean isDateWindowOnly = lower.contains("do not have access to this date");
+        if (isDateWindowOnly) {
+            // Free plans allow yesterday..tomorrow; an out-of-window date should NOT block today's live polling
+            log.warn("API-Sports date outside plan window (live polling remains enabled): {}", errorText);
+        } else if (lower.contains("free plan") || lower.contains("do not have access") || errors.has("plan")) {
             planBlocked = true;
             log.warn("API-Sports plan restriction detected: {}", errorText);
         } else {

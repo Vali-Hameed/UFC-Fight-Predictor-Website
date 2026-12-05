@@ -183,11 +183,47 @@ class ApiSportsMmaServiceTest {
     }
 
     @Test
-    void enrichUpcomingEvents_PopulatesMissingFighterPhotos() {
-        Event upcoming = Event.builder()
+    void pollLiveEvents_DateWindowError_DoesNotBlockLivePolling() {
+        Event futureEvent = Event.builder()
+                .id(10L)
+                .name("UFC 335")
+                .eventDate(OffsetDateTime.parse("2026-12-12T22:00:00Z"))
+                .status("UPCOMING")
+                .build();
+
+        String dateWindowError = """
+        {
+          "get": "fights",
+          "errors": { "plan": "Free plans do not have access to this date, try from 2026-12-04 to 2026-12-06." },
+          "response": []
+        }
+        """;
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("x-ratelimit-requests-remaining", "99");
+
+        when(apiSportsRestTemplate.getForEntity(contains("/fights?date=2026-12-12"), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(dateWindowError, headers, HttpStatus.OK));
+
+        boolean handled = service.pollLiveEvents(List.of(futureEvent));
+
+        assertFalse(handled);
+        assertTrue(service.isAvailableForLivePolling());
+    }
+
+    @Test
+    void enrichUpcomingEvents_PopulatesMissingFighterPhotosWithinFreePlanWindowAndSkipsFutureDates() {
+        Event todayEvent = Event.builder()
                 .id(20L)
+                .name("UFC Fight Night: Adesanya vs. Kopylov")
+                .eventDate(OffsetDateTime.now(java.time.ZoneOffset.UTC))
+                .status("UPCOMING")
+                .build();
+
+        Event nextWeekEvent = Event.builder()
+                .id(21L)
                 .name("UFC 335: Oliveira vs. Lopes")
-                .eventDate(OffsetDateTime.now().plusDays(3))
+                .eventDate(OffsetDateTime.now(java.time.ZoneOffset.UTC).plusDays(7))
                 .status("UPCOMING")
                 .build();
 
@@ -199,7 +235,7 @@ class ApiSportsMmaServiceTest {
                 .status("UPCOMING")
                 .build();
 
-        when(eventRepository.findByStatus("UPCOMING")).thenReturn(new java.util.ArrayList<>(List.of(upcoming)));
+        when(eventRepository.findByStatus("UPCOMING")).thenReturn(new java.util.ArrayList<>(List.of(todayEvent, nextWeekEvent)));
         when(fightRepository.findByEventIdOrderByFightOrderAsc(20L)).thenReturn(List.of(fight));
 
         String fightsJson = """
@@ -232,5 +268,6 @@ class ApiSportsMmaServiceTest {
         assertEquals("https://media.api-sports.io/mma/fighters/10.png", fight.getFighter1ImageUrl());
         assertEquals("https://media.api-sports.io/mma/fighters/20.png", fight.getFighter2ImageUrl());
         verify(fightRepository).saveAll(anyList());
+        verify(fightRepository, never()).findByEventIdOrderByFightOrderAsc(21L);
     }
 }

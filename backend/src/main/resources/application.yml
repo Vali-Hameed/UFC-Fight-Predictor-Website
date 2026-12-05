@@ -65,6 +65,7 @@ api-sports:
   base-url: ${API_SPORTS_BASE_URL:https://v1.mma.api-sports.io}
   min-remaining-quota: ${API_SPORTS_MIN_REMAINING_QUOTA:10}
   live-poll-interval-ms: ${API_SPORTS_LIVE_POLL_INTERVAL_MS:300000}
+  enrich-lookahead-days: ${API_SPORTS_ENRICH_LOOKAHEAD_DAYS:1}
 
 frontend:
   url: ${FRONTEND_URL:http://localhost:3000}

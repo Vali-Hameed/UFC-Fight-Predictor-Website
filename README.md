@@ -51,7 +51,8 @@ This repository (`UFC-Fight-Predictor-Website`) serves as the core monorepo, hou
 - 📊 **Dynamic Leaderboards**: Tracks user prediction accuracy, win streaks, and total points in real-time.
 - 🗣️ **Interactive Forums**: Dedicated discussion threads and community polling for every fight card.
 - 🛡️ **Advanced Rate Limiting**: Token-bucket rate limiting implemented via `Bucket4j` and `Caffeine` caching to prevent abuse.
-- ⚙️ **Admin Dashboard**: Secure control panel for managing users, roles, fights, and triggering manual ML pre-warming tasks.
+- ⚙️ **Admin Dashboard**: Secure control panel for managing users, roles, scraper failure logs, duplicate-event merging, API-Sports quota/photo sync diagnostics, and triggering manual ML pre-warming or scraping tasks.
+- ⚡ **3-Tier Live Results & Card Enrichment**: Polls live fights every 30s via ESPN with automatic fallback to **API-Sports MMA** (5-min quota-guarded polling + batched `/fights/results`, fighter headshots, and judges' scorecards) and a lightweight `ufc-scraper` `/trigger/live` final fallback.
 - 📧 **Automated Emails**: Integrated **Resend** API for production email delivery (registration confirmation, resending verification links, and password resets), with MailHog configured for local development.
 
 ---
@@ -117,7 +118,7 @@ Copy the template to create your local environment variables:
 ```bash
 cp .env.example .env
 ```
-*(Ensure you modify the `JWT_SECRET` and `JWT_REFRESH_SECRET` in `.env` to be at least 32 characters long for HMAC-SHA algorithms).*
+*(Ensure you modify the `JWT_SECRET` and `JWT_REFRESH_SECRET` in `.env` to be at least 32 characters long for HMAC-SHA algorithms. To enable optional API-Sports MMA Tier-2 live fallback & fighter headshots on the 100 req/day free tier, set `API_SPORTS_ENABLED=true` and `API_SPORTS_KEY=<your-key>`).*
 
 ### 3. Spin up the Stack
 Run the following command from the root directory to build and start the database, backend, frontend, and mail server:
