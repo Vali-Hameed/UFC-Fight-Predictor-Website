@@ -133,9 +133,21 @@ public class FighterService {
 
     public static String normalizeName(String name) {
         if (name == null) return "";
-        String decomposed = Normalizer.normalize(name, Normalizer.Form.NFD);
+        // Transliterate special Latin characters that do not decompose under Unicode NFD
+        String transliterated = name
+                .replace("ł", "l").replace("Ł", "L")
+                .replace("ø", "o").replace("Ø", "O")
+                .replace("đ", "d").replace("Đ", "D")
+                .replace("ð", "d").replace("Ð", "D")
+                .replace("þ", "th").replace("Þ", "Th")
+                .replace("ß", "ss")
+                .replace("æ", "ae").replace("Æ", "Ae")
+                .replace("œ", "oe").replace("Œ", "Oe");
+        String decomposed = Normalizer.normalize(transliterated, Normalizer.Form.NFD);
         String noAccents = decomposed.replaceAll("\\p{M}", "");
-        return noAccents.replaceAll("[^a-zA-Z0-9\\s]", " ")
+        // Strip apostrophes cleanly so O'Malley matches OMalley / O Malley via compact matching too
+        String noApostrophes = noAccents.replace("'", "").replace("\u2019", "").replace("`", "");
+        return noApostrophes.replaceAll("[^a-zA-Z0-9\\s]", " ")
                 .toLowerCase(Locale.ROOT)
                 .trim()
                 .replaceAll("\\s+", " ");
@@ -304,7 +316,11 @@ public class FighterService {
     public FighterDirectoryPageDto getDirectory(String q, String category, Boolean activeOnly, int page, int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(size, 1), 60);
-        Page<Fighter> result = fighterRepository.searchFighters(q, category, activeOnly, PageRequest.of(safePage, safeSize));
+        String rawQ = q != null ? q.trim() : "";
+        String normQ = normalizeName(rawQ);
+        String compactQ = normQ.replace(" ", "");
+        Page<Fighter> result = fighterRepository.searchFighters(
+                rawQ, normQ, compactQ, category, activeOnly, PageRequest.of(safePage, safeSize));
 
         List<FighterSummaryDto> summaries = new ArrayList<>();
         for (Fighter fighter : result.getContent()) {

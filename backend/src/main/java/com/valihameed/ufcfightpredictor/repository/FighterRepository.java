@@ -21,13 +21,23 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
 
     @Query("""
             SELECT f FROM Fighter f
-            WHERE (:q IS NULL OR :q = '' OR LOWER(f.name) LIKE LOWER(CONCAT('%', :q, '%')) OR LOWER(COALESCE(f.nickname, '')) LIKE LOWER(CONCAT('%', :q, '%')))
+            WHERE (
+                    :normQ IS NULL OR :normQ = ''
+                    OR LOWER(f.normalizedName) LIKE CONCAT('%', :normQ, '%')
+                    OR REPLACE(LOWER(f.normalizedName), ' ', '') LIKE CONCAT('%', :compactQ, '%')
+                    OR LOWER(f.name) LIKE LOWER(CONCAT('%', :rawQ, '%'))
+                    OR LOWER(COALESCE(f.nickname, '')) LIKE LOWER(CONCAT('%', :rawQ, '%'))
+                    OR LOWER(COALESCE(f.nickname, '')) LIKE CONCAT('%', :normQ, '%')
+                    OR LOWER(COALESCE(f.teamName, '')) LIKE LOWER(CONCAT('%', :rawQ, '%'))
+                  )
               AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.category, '')) = LOWER(:category))
               AND (:activeOnly IS NULL OR :activeOnly = false OR f.active = true)
             ORDER BY CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END, f.name ASC
             """)
     Page<Fighter> searchFighters(
-            @Param("q") String q,
+            @Param("rawQ") String rawQ,
+            @Param("normQ") String normQ,
+            @Param("compactQ") String compactQ,
             @Param("category") String category,
             @Param("activeOnly") Boolean activeOnly,
             Pageable pageable);

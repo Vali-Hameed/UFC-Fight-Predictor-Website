@@ -37,7 +37,24 @@ class FighterServiceTest {
     @Test
     void toSlug_StripsDiacriticsAndPunctuation() {
         assertEquals("jiri-prochazka", FighterService.toSlug("Jiří Procházka"));
+        assertEquals("jan-blachowicz", FighterService.toSlug("Jan Błachowicz"));
+        assertEquals("sean-omalley", FighterService.toSlug("Sean O'Malley"));
+        assertEquals("benoit-saint-denis", FighterService.toSlug("Benoît Saint-Denis"));
         assertEquals("israel-adesanya", FighterService.toSlug("Israel Adesanya"));
+    }
+
+    @Test
+    void getDirectory_NormalizesSpecialCharactersInSearchQuery() {
+        when(fighterRepository.searchFighters(
+                eq("Błachowicz"), eq("blachowicz"), eq("blachowicz"), isNull(), eq(true), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+        when(fighterRepository.findDistinctCategories()).thenReturn(List.of("Light Heavyweight"));
+
+        FighterService.FighterDirectoryPageDto page = fighterService.getDirectory("Błachowicz", null, true, 0, 24);
+
+        assertEquals(List.of("Light Heavyweight"), page.getCategories());
+        verify(fighterRepository).searchFighters(
+                eq("Błachowicz"), eq("blachowicz"), eq("blachowicz"), isNull(), eq(true), any());
     }
 
     @Test

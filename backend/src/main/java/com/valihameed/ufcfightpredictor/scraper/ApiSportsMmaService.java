@@ -21,8 +21,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
-import org.springframework.web.util.UriUtils;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -602,13 +603,19 @@ public class ApiSportsMmaService {
                 break;
             }
 
-            String encodedCat = UriUtils.encodeQueryParam(category, StandardCharsets.UTF_8);
-            JsonNode fightersRoot = fetchJson("/fighters?category=" + encodedCat);
+            URI catUri = UriComponentsBuilder.fromHttpUrl(baseUrl)
+                    .path("/fighters")
+                    .queryParam("category", category)
+                    .encode(StandardCharsets.UTF_8)
+                    .build()
+                    .toUri();
+            JsonNode fightersRoot = fetchJson(catUri);
             categoriesQueried++;
             if (fightersRoot == null || !fightersRoot.path("response").isArray()) {
                 continue;
             }
 
+            int matchedInCategory = 0;
             for (JsonNode fNode : fightersRoot.path("response")) {
                 String apiName = fNode.path("name").asText("").trim();
                 if (apiName.isBlank()) continue;
@@ -649,7 +656,10 @@ public class ApiSportsMmaService {
                         active
                 );
                 fightersSynced++;
+                matchedInCategory++;
             }
+            log.info("API-Sports category '{}': {} total fighters returned, {} matched UFC roster",
+                    category, fightersRoot.path("response").size(), matchedInCategory);
         }
 
         // 3. Immediately backfill all existing fights in Postgres with newly cached headshots (0 API calls)
@@ -821,22 +831,37 @@ public class ApiSportsMmaService {
     private JsonNode fetchJson(String pathAndQuery) {
         try {
             ResponseEntity<String> resp = apiSportsRestTemplate.getForEntity(baseUrl + pathAndQuery, String.class);
-            updateQuotaFromHeaders(resp.getHeaders());
-            String body = resp.getBody();
-            if (body == null || body.isBlank()) {
-                lastError = "Empty response from API-Sports for " + pathAndQuery;
-                return null;
-            }
-            JsonNode root = objectMapper.readTree(body);
-            if (checkAndRecordApiErrors(root)) {
-                return null;
-            }
-            return root;
+            return handleJsonResponse(pathAndQuery, resp);
         } catch (Exception e) {
             lastError = "Request to " + pathAndQuery + " failed: " + e.getMessage();
             log.warn("API-Sports request failed for {}: {}", pathAndQuery, e.getMessage());
             return null;
         }
+    }
+
+    private JsonNode fetchJson(URI uri) {
+        try {
+            ResponseEntity<String> resp = apiSportsRestTemplate.getForEntity(uri, String.class);
+            return handleJsonResponse(uri.toString(), resp);
+        } catch (Exception e) {
+            lastError = "Request to " + uri + " failed: " + e.getMessage();
+            log.warn("API-Sports request failed for {}: {}", uri, e.getMessage());
+            return null;
+        }
+    }
+
+    private JsonNode handleJsonResponse(String label, ResponseEntity<String> resp) throws Exception {
+        updateQuotaFromHeaders(resp.getHeaders());
+        String body = resp.getBody();
+        if (body == null || body.isBlank()) {
+            lastError = "Empty response from API-Sports for " + label;
+            return null;
+        }
+        JsonNode root = objectMapper.readTree(body);
+        if (checkAndRecordApiErrors(root)) {
+            return null;
+        }
+        return root;
     }
 
     private Map<Long, JsonNode> fetchBatchedResults(Set<Long> apiFightIds) {

@@ -347,12 +347,12 @@ class ApiSportsMmaServiceTest {
                 true, "test-key", "https://v1.mma.api-sports.io", 10, 300_000L);
 
         Fight ufcFight = Fight.builder()
-                .id(1L).fighter1Name("Charles Oliveira").fighter2Name("Diego Lopes").build();
+                .id(1L).fighter1Name("Alex Pereira").fighter2Name("Jan Blachowicz").build();
         when(fightRepository.findAll()).thenReturn(List.of(ufcFight));
         when(mockFighterService.backfillAllFightPhotos()).thenReturn(12);
 
         String catsJson = """
-        { "errors": [], "response": ["Lightweight"] }
+        { "errors": [], "response": ["Light Heavyweight"] }
         """;
         String fightersJson = """
         {
@@ -360,21 +360,21 @@ class ApiSportsMmaServiceTest {
           "response": [
             {
               "id": 55,
-              "name": "Charles Oliveira",
-              "nickname": "Do Bronx",
+              "name": "Alex Pereira",
+              "nickname": "Poatan",
               "photo": "https://media.api-sports.io/mma/fighters/55.png",
-              "height": "5' 10\\"",
-              "weight": "155 lbs",
-              "reach": "74\\"",
+              "height": "6' 4\\"",
+              "weight": "205 lbs",
+              "reach": "79\\"",
               "stance": "Orthodox",
-              "category": "Lightweight",
-              "team": { "name": "Chute Boxe Diego Lima" }
+              "category": "Light Heavyweight",
+              "team": { "name": "Teixeira MMA" }
             },
             {
               "id": 9999,
               "name": "Random NonUfc RegionalGuy",
               "photo": "https://media.api-sports.io/mma/fighters/9999.png",
-              "category": "Lightweight"
+              "category": "Light Heavyweight"
             }
           ]
         }
@@ -384,7 +384,9 @@ class ApiSportsMmaServiceTest {
         headers.add("x-ratelimit-requests-remaining", "87");
         when(apiSportsRestTemplate.getForEntity(endsWith("/categories"), eq(String.class)))
                 .thenReturn(new ResponseEntity<>(catsJson, headers, HttpStatus.OK));
-        when(apiSportsRestTemplate.getForEntity(endsWith("/fighters?category=Lightweight"), eq(String.class)))
+        when(apiSportsRestTemplate.getForEntity(
+                eq(java.net.URI.create("https://v1.mma.api-sports.io/fighters?category=Light%20Heavyweight")),
+                eq(String.class)))
                 .thenReturn(new ResponseEntity<>(fightersJson, headers, HttpStatus.OK));
 
         ApiSportsMmaService.SyncFightersResultDto res = syncService.syncUfcFightersCatalog();
@@ -394,10 +396,10 @@ class ApiSportsMmaServiceTest {
         assertEquals(12, res.getFightsBackfilled());
         assertEquals(87, res.getRequestsRemaining());
         verify(mockFighterService, times(1)).upsertFighter(
-                eq(55L), eq("Charles Oliveira"), eq("Do Bronx"),
+                eq(55L), eq("Alex Pereira"), eq("Poatan"),
                 eq("https://media.api-sports.io/mma/fighters/55.png"),
-                eq("5' 10\""), eq("155 lbs"), eq("74\""), eq("Orthodox"),
-                eq("Lightweight"), eq("Chute Boxe Diego Lima"), isNull(), any());
+                eq("6' 4\""), eq("205 lbs"), eq("79\""), eq("Orthodox"),
+                eq("Light Heavyweight"), eq("Teixeira MMA"), isNull(), any());
         verify(mockFighterService, never()).upsertFighter(
                 eq(9999L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
