@@ -218,28 +218,26 @@ public class ApiSportsMmaService {
             return true; // Still inside 5-min throttle window after a healthy API-Sports poll
         }
 
-        // Collect unique UTC dates for all live events (include today UTC if event spans UTC midnight)
-        Set<LocalDate> datesToQuery = new LinkedHashSet<>();
+        // Always query each live event's start UTC date first (1 call per 5 min keeps us under 100 req/day)
+        Set<LocalDate> primaryDates = new LinkedHashSet<>();
         OffsetDateTime nowUtc = OffsetDateTime.now(ZoneOffset.UTC);
+        LocalDate maxAllowedDate = nowUtc.toLocalDate().plusDays(1);
         for (Event ev : liveEvents) {
             if (ev.getEventDate() != null) {
-                LocalDate startDate = ev.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate();
-                datesToQuery.add(startDate);
-                LocalDate todayUtc = nowUtc.toLocalDate();
-                if (todayUtc.isAfter(startDate) && Duration.between(ev.getEventDate(), nowUtc).toHours() <= 14) {
-                    datesToQuery.add(todayUtc);
-                }
+                primaryDates.add(ev.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate());
             }
         }
-        if (datesToQuery.isEmpty()) {
-            datesToQuery.add(nowUtc.toLocalDate());
+        if (primaryDates.isEmpty()) {
+            primaryDates.add(nowUtc.toLocalDate());
         }
 
         List<JsonNode> allApiFights = new ArrayList<>();
-        for (LocalDate date : datesToQuery) {
+        Set<LocalDate> queriedDates = new HashSet<>();
+        for (LocalDate date : primaryDates) {
             if (!isAvailableForLivePolling()) {
                 return false;
             }
+            queriedDates.add(date);
             JsonNode root = fetchJson("/fights?date=" + date);
             if (root == null) {
                 return false;
@@ -248,6 +246,26 @@ public class ApiSportsMmaService {
             if (respArray.isArray()) {
                 for (JsonNode fNode : respArray) {
                     allApiFights.add(fNode);
+                }
+            }
+        }
+
+        // Only query startDate + 1 if any live event has unresolved fights missing from primaryDates (e.g. post-midnight US PPV main card)
+        for (Event ev : liveEvents) {
+            if (ev.getEventDate() == null) continue;
+            LocalDate nextDate = ev.getEventDate().withOffsetSameInstant(ZoneOffset.UTC).toLocalDate().plusDays(1);
+            if (nextDate.isAfter(maxAllowedDate) || queriedDates.contains(nextDate)) continue;
+            List<Fight> dbFights = fightRepository.findByEventIdOrderByFightOrderAsc(ev.getId());
+            boolean hasUnmatchedUnresolved = dbFights.stream()
+                    .filter(f -> !"COMPLETED".equals(f.getStatus()) && !"CANCELED".equals(f.getStatus()))
+                    .anyMatch(f -> !hasMatchingApiFight(f, allApiFights));
+            if (hasUnmatchedUnresolved && isAvailableForLivePolling()) {
+                queriedDates.add(nextDate);
+                JsonNode nextRoot = fetchJson("/fights?date=" + nextDate);
+                if (nextRoot != null && nextRoot.path("response").isArray()) {
+                    for (JsonNode fNode : nextRoot.path("response")) {
+                        allApiFights.add(fNode);
+                    }
                 }
             }
         }
@@ -318,6 +336,9 @@ public class ApiSportsMmaService {
             }
 
             if (anyUpdated) {
+                fightRepository.saveAll(dbFights);
+            }
+            if (fillRemainingFighterLogosByName(dbFights, allApiFights)) {
                 fightRepository.saveAll(dbFights);
             }
         }
@@ -434,39 +455,42 @@ public class ApiSportsMmaService {
             }
 
             eventsChecked++;
+            int beforeEnrichedCount = countEnrichedFights(dbFights);
+            List<JsonNode> fetchedFights = new ArrayList<>();
             JsonNode root = fetchJson("/fights?date=" + dateUtc);
             if (root == null) {
                 break;
             }
-
             JsonNode respArray = root.path("response");
-            if (!respArray.isArray()) continue;
+            if (respArray.isArray()) {
+                for (JsonNode n : respArray) fetchedFights.add(n);
+            }
 
-            boolean eventFightsChanged = false;
-            for (JsonNode apiFight : respArray) {
-                JsonNode fightersNode = apiFight.path("fighters");
-                String firstName = fightersNode.path("first").path("name").asText("");
-                String secondName = fightersNode.path("second").path("name").asText("");
-                if (firstName.isBlank() || secondName.isBlank()) continue;
+            boolean eventFightsChanged = applyEnrichmentFromApiFights(dbFights, fetchedFights);
 
-                Fight matched = ScraperUtils.fuzzyMatchFight(dbFights, firstName, secondName);
-                if (matched == null) continue;
-
-                boolean changed = false;
-                long apiFightId = apiFight.path("id").asLong(0L);
-                if (apiFightId > 0 && !Long.valueOf(apiFightId).equals(matched.getApiSportsFightId())) {
-                    matched.setApiSportsFightId(apiFightId);
-                    changed = true;
-                }
-                if (applyFighterImages(matched, fightersNode)) {
-                    changed = true;
-                }
-                if (changed) {
-                    fightsUpdated++;
-                    eventFightsChanged = true;
+            // If some bouts are still missing IDs/photos (e.g. main card after 00:00 UTC), also check next UTC day
+            LocalDate nextDate = dateUtc.plusDays(1);
+            boolean stillMissing = dbFights.stream()
+                    .anyMatch(f -> !"CANCELED".equals(f.getStatus())
+                            && (f.getFighter1ImageUrl() == null || f.getFighter2ImageUrl() == null || f.getApiSportsFightId() == null));
+            if (stillMissing && !nextDate.isAfter(latestDate) && queriedDates.add(nextDate)
+                    && (requestsRemaining == null || requestsRemaining >= minRemainingQuota)) {
+                JsonNode nextRoot = fetchJson("/fights?date=" + nextDate);
+                if (nextRoot != null && nextRoot.path("response").isArray()) {
+                    for (JsonNode n : nextRoot.path("response")) fetchedFights.add(n);
+                    if (applyEnrichmentFromApiFights(dbFights, fetchedFights)) {
+                        eventFightsChanged = true;
+                    }
                 }
             }
+
+            // Fallback: match individual fighter logos even if a bout had a late opponent pullout (0 extra calls)
+            if (fillRemainingFighterLogosByName(dbFights, fetchedFights)) {
+                eventFightsChanged = true;
+            }
+
             if (eventFightsChanged) {
+                fightsUpdated += Math.max(1, countEnrichedFights(dbFights) - beforeEnrichedCount);
                 fightRepository.saveAll(dbFights);
             }
         }
@@ -478,6 +502,91 @@ public class ApiSportsMmaService {
                 .planBlocked(planBlocked)
                 .lastError(lastError)
                 .build();
+    }
+
+    private boolean applyEnrichmentFromApiFights(List<Fight> dbFights, List<JsonNode> apiFights) {
+        boolean anyChanged = false;
+        for (JsonNode apiFight : apiFights) {
+            JsonNode fightersNode = apiFight.path("fighters");
+            String firstName = fightersNode.path("first").path("name").asText("");
+            String secondName = fightersNode.path("second").path("name").asText("");
+            if (firstName.isBlank() || secondName.isBlank()) continue;
+
+            Fight matched = ScraperUtils.fuzzyMatchFight(dbFights, firstName, secondName);
+            if (matched == null) continue;
+
+            long apiFightId = apiFight.path("id").asLong(0L);
+            if (apiFightId > 0 && !Long.valueOf(apiFightId).equals(matched.getApiSportsFightId())) {
+                matched.setApiSportsFightId(apiFightId);
+                anyChanged = true;
+            }
+            if (applyFighterImages(matched, fightersNode)) {
+                anyChanged = true;
+            }
+        }
+        return anyChanged;
+    }
+
+    private boolean fillRemainingFighterLogosByName(List<Fight> dbFights, List<JsonNode> apiFights) {
+        Map<String, String> logosByName = new LinkedHashMap<>();
+        for (JsonNode apiFight : apiFights) {
+            JsonNode fightersNode = apiFight.path("fighters");
+            for (String side : List.of("first", "second")) {
+                String name = fightersNode.path(side).path("name").asText("");
+                String logo = cleanLogoUrl(fightersNode.path(side).path("logo").asText(""));
+                if (!name.isBlank() && logo != null) {
+                    logosByName.putIfAbsent(name, logo);
+                }
+            }
+        }
+        if (logosByName.isEmpty()) return false;
+
+        boolean anyChanged = false;
+        for (Fight fight : dbFights) {
+            if (fight.getFighter1ImageUrl() == null && fight.getFighter1Name() != null) {
+                for (Map.Entry<String, String> entry : logosByName.entrySet()) {
+                    if (ScraperUtils.isMatch(fight.getFighter1Name(), entry.getKey())) {
+                        fight.setFighter1ImageUrl(entry.getValue());
+                        anyChanged = true;
+                        break;
+                    }
+                }
+            }
+            if (fight.getFighter2ImageUrl() == null && fight.getFighter2Name() != null) {
+                for (Map.Entry<String, String> entry : logosByName.entrySet()) {
+                    if (ScraperUtils.isMatch(fight.getFighter2Name(), entry.getKey())) {
+                        fight.setFighter2ImageUrl(entry.getValue());
+                        anyChanged = true;
+                        break;
+                    }
+                }
+            }
+        }
+        return anyChanged;
+    }
+
+    private boolean hasMatchingApiFight(Fight dbFight, List<JsonNode> apiFights) {
+        for (JsonNode apiFight : apiFights) {
+            JsonNode fightersNode = apiFight.path("fighters");
+            String firstName = fightersNode.path("first").path("name").asText("");
+            String secondName = fightersNode.path("second").path("name").asText("");
+            if (firstName.isBlank() || secondName.isBlank()) continue;
+            if ((ScraperUtils.isMatch(dbFight.getFighter1Name(), firstName) && ScraperUtils.isMatch(dbFight.getFighter2Name(), secondName))
+                    || (ScraperUtils.isMatch(dbFight.getFighter1Name(), secondName) && ScraperUtils.isMatch(dbFight.getFighter2Name(), firstName))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int countEnrichedFights(List<Fight> dbFights) {
+        int count = 0;
+        for (Fight f : dbFights) {
+            if (f.getFighter1ImageUrl() != null || f.getFighter2ImageUrl() != null || f.getApiSportsFightId() != null) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private JsonNode fetchJson(String pathAndQuery) {

@@ -270,4 +270,70 @@ class ApiSportsMmaServiceTest {
         verify(fightRepository).saveAll(anyList());
         verify(fightRepository, never()).findByEventIdOrderByFightOrderAsc(21L);
     }
+
+    @Test
+    void enrichUpcomingEvents_QueriesNextUtcDayForMainEventAfterMidnightAndFallsBackByFighterName() {
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        java.time.LocalDate tomorrow = today.plusDays(1);
+
+        Event todayEvent = Event.builder()
+                .id(30L)
+                .name("UFC Fight Night: Adesanya vs. Kopylov")
+                .eventDate(today.atTime(22, 0).atOffset(java.time.ZoneOffset.UTC))
+                .status("UPCOMING")
+                .build();
+
+        Fight coMain = Fight.builder().id(301L).eventId(30L).fighter1Name("Ian Machado Garry").fighter2Name("Yaroslav Amosov").status("UPCOMING").build();
+        Fight mainEvent = Fight.builder().id(302L).eventId(30L).fighter1Name("Israel Adesanya").fighter2Name("Roman Kopylov").status("UPCOMING").build();
+
+        when(eventRepository.findByStatus("UPCOMING")).thenReturn(new java.util.ArrayList<>(List.of(todayEvent)));
+        when(eventRepository.findByStatus("COMPLETED")).thenReturn(List.of());
+        when(fightRepository.findByEventIdOrderByFightOrderAsc(30L)).thenReturn(List.of(coMain, mainEvent));
+
+        String todayJson = """
+        {
+          "errors": [],
+          "response": [
+            {
+              "id": 1001,
+              "status": { "short": "FT" },
+              "fighters": {
+                "first": { "id": 1, "name": "Ian Machado Garry", "logo": "https://media.api-sports.io/mma/fighters/1.png" },
+                "second": { "id": 2, "name": "Yaroslav Amosov", "logo": "https://media.api-sports.io/mma/fighters/2.png" }
+              }
+            }
+          ]
+        }
+        """;
+
+        String tomorrowJson = """
+        {
+          "errors": [],
+          "response": [
+            {
+              "id": 1002,
+              "status": { "short": "NS" },
+              "fighters": {
+                "first": { "id": 3, "name": "Israel Adesanya", "logo": "https://media.api-sports.io/mma/fighters/3.png" },
+                "second": { "id": 4, "name": "Roman Kopylov", "logo": "https://media.api-sports.io/mma/fighters/4.png" }
+              }
+            }
+          ]
+        }
+        """;
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("x-ratelimit-requests-remaining", "95");
+        when(apiSportsRestTemplate.getForEntity(endsWith("/fights?date=" + today), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(todayJson, headers, HttpStatus.OK));
+        when(apiSportsRestTemplate.getForEntity(endsWith("/fights?date=" + tomorrow), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(tomorrowJson, headers, HttpStatus.OK));
+
+        ApiSportsMmaService.EnrichResultDto res = service.enrichUpcomingEvents();
+
+        assertEquals(2, res.getFightsUpdated());
+        assertEquals("https://media.api-sports.io/mma/fighters/3.png", mainEvent.getFighter1ImageUrl());
+        assertEquals("https://media.api-sports.io/mma/fighters/4.png", mainEvent.getFighter2ImageUrl());
+        assertEquals(1002L, mainEvent.getApiSportsFightId());
+    }
 }
