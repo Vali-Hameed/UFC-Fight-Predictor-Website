@@ -249,8 +249,17 @@ public class ScraperController {
                 String oldStatus = ft.getStatus();
                 String oldWinner = ft.getResultWinner();
 
-                ft.setFighter1Name(f.getFighter1Name());
-                ft.setFighter2Name(f.getFighter2Name());
+                boolean cornersSwapped = !ScraperUtils.isMatch(ft.getFighter1Name(), f.getFighter1Name())
+                        && ScraperUtils.isMatch(ft.getFighter2Name(), f.getFighter1Name());
+                if (cornersSwapped) {
+                    // Preserve original corner order when ufcstats.com moves the winner to slot 1,
+                    // preventing fighter headshots and CommunityVote splits from inverting.
+                    ft.setFighter1Name(f.getFighter2Name());
+                    ft.setFighter2Name(f.getFighter1Name());
+                } else {
+                    ft.setFighter1Name(f.getFighter1Name());
+                    ft.setFighter2Name(f.getFighter2Name());
+                }
 
                 ft.setWeightClass(f.getWeightClass());
                 ft.setIsMainEvent(f.getIsMainEvent());

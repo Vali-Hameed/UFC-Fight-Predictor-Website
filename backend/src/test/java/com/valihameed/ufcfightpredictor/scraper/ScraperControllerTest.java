@@ -167,4 +167,41 @@ public class ScraperControllerTest {
                 .andExpect(jsonPath("$[0].name").value("UFC Fight Night: Adesanya vs. Kopylov"))
                 .andExpect(jsonPath("$[0].eventDate").value("2026-12-05T15:00:00Z"));
     }
+
+    @Test
+    void upsertFights_PreservesCornerOrderWhenUfcStatsFlipsWinnerToSlotOne() throws Exception {
+        Fight existing = Fight.builder()
+                .id(77L)
+                .eventId(100L)
+                .fighter1Name("Israel Adesanya")
+                .fighter2Name("Roman Kopylov")
+                .fighter1ImageUrl("https://media.api-sports.io/mma/fighters/70.png")
+                .fighter2ImageUrl(null)
+                .status("UPCOMING")
+                .build();
+
+        // ufcstats.com puts the winner (Kopylov) first after the fight completes
+        Fight incomingFlipped = Fight.builder()
+                .eventId(100L)
+                .fighter1Name("Roman Kopylov")
+                .fighter2Name("Israel Adesanya")
+                .status("COMPLETED")
+                .resultWinner("Roman Kopylov")
+                .resultMethod("KO/TKO")
+                .build();
+
+        given(fightRepository.findByEventIdOrderByFightOrderAsc(100L)).willReturn(List.of(existing));
+        given(fightRepository.save(any(Fight.class))).willAnswer(inv -> inv.getArgument(0));
+        given(forumThreadRepository.existsByFightId(77L)).willReturn(true);
+
+        mockMvc.perform(post("/api/v1/internal/scraper/fights")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(incomingFlipped))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].fighter1Name").value("Israel Adesanya"))
+                .andExpect(jsonPath("$[0].fighter2Name").value("Roman Kopylov"))
+                .andExpect(jsonPath("$[0].fighter1ImageUrl").value("https://media.api-sports.io/mma/fighters/70.png"))
+                .andExpect(jsonPath("$[0].fighter2ImageUrl").doesNotExist())
+                .andExpect(jsonPath("$[0].resultWinner").value("Roman Kopylov"));
+    }
 }

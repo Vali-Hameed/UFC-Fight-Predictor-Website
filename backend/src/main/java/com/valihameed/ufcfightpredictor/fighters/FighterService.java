@@ -287,12 +287,13 @@ public class FighterService {
     }
 
     /**
-     * Backfills all existing fights in PostgreSQL missing either fighter headshot using the cached fighters table (0 API calls).
+     * Backfills missing fighter headshots AND repairs any previously swapped fight photo URLs
+     * across all fights in PostgreSQL using the cached fighters table (0 API calls).
      */
     @Transactional
     public int backfillAllFightPhotos() {
-        List<Fight> missingPhotoFights = fightRepository.findByFighter1ImageUrlIsNullOrFighter2ImageUrlIsNull();
-        if (missingPhotoFights.isEmpty()) return 0;
+        List<Fight> allFights = fightRepository.findAll();
+        if (allFights.isEmpty()) return 0;
 
         List<Fighter> cachedFighters = fighterRepository.findByPhotoUrlIsNotNull();
         if (cachedFighters.isEmpty()) return 0;
@@ -305,22 +306,34 @@ public class FighterService {
         }
 
         List<Fight> modified = new ArrayList<>();
-        for (Fight fight : missingPhotoFights) {
+        for (Fight fight : allFights) {
             boolean changed = false;
-            if (fight.getFighter1ImageUrl() == null && hasText(fight.getFighter1Name())) {
-                String photo = resolvePhotoUrl(fight.getFighter1Name(), exactPhotoMap, cachedFighters);
-                if (photo != null) {
-                    fight.setFighter1ImageUrl(photo);
-                    changed = true;
-                }
+            String canonicalF1 = hasText(fight.getFighter1Name())
+                    ? resolvePhotoUrl(fight.getFighter1Name(), exactPhotoMap, cachedFighters)
+                    : null;
+            String canonicalF2 = hasText(fight.getFighter2Name())
+                    ? resolvePhotoUrl(fight.getFighter2Name(), exactPhotoMap, cachedFighters)
+                    : null;
+
+            // Repair swapped photo URLs (e.g. fighter1 holding fighter2's photo after an old corner flip)
+            if (canonicalF2 != null && canonicalF2.equals(fight.getFighter1ImageUrl()) && !canonicalF2.equals(canonicalF1)) {
+                fight.setFighter1ImageUrl(canonicalF1);
+                changed = true;
             }
-            if (fight.getFighter2ImageUrl() == null && hasText(fight.getFighter2Name())) {
-                String photo = resolvePhotoUrl(fight.getFighter2Name(), exactPhotoMap, cachedFighters);
-                if (photo != null) {
-                    fight.setFighter2ImageUrl(photo);
-                    changed = true;
-                }
+            if (canonicalF1 != null && canonicalF1.equals(fight.getFighter2ImageUrl()) && !canonicalF1.equals(canonicalF2)) {
+                fight.setFighter2ImageUrl(canonicalF2);
+                changed = true;
             }
+
+            if (canonicalF1 != null && !canonicalF1.equals(fight.getFighter1ImageUrl())) {
+                fight.setFighter1ImageUrl(canonicalF1);
+                changed = true;
+            }
+            if (canonicalF2 != null && !canonicalF2.equals(fight.getFighter2ImageUrl())) {
+                fight.setFighter2ImageUrl(canonicalF2);
+                changed = true;
+            }
+
             if (changed) {
                 modified.add(fight);
             }

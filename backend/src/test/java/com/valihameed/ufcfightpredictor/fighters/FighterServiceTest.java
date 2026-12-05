@@ -100,6 +100,36 @@ class FighterServiceTest {
     }
 
     @Test
+    void backfillAllFightPhotos_RepairsPreviouslySwappedFighterPhotoUrls() {
+        Fighter adesanya = Fighter.builder()
+                .id(1L)
+                .name("Israel Adesanya")
+                .normalizedName("israel adesanya")
+                .slug("israel-adesanya")
+                .photoUrl("https://media.api-sports.io/mma/fighters/70.png")
+                .build();
+
+        // Previously swapped fight: Kopylov accidentally holds Adesanya's photo, Adesanya has null
+        Fight swappedFight = Fight.builder()
+                .id(55L)
+                .fighter1Name("Roman Kopylov")
+                .fighter2Name("Israel Adesanya")
+                .fighter1ImageUrl("https://media.api-sports.io/mma/fighters/70.png")
+                .fighter2ImageUrl(null)
+                .build();
+
+        when(fightRepository.findAll()).thenReturn(List.of(swappedFight));
+        when(fighterRepository.findByPhotoUrlIsNotNull()).thenReturn(List.of(adesanya));
+
+        int updated = fighterService.backfillAllFightPhotos();
+
+        assertEquals(1, updated);
+        assertNull(swappedFight.getFighter1ImageUrl());
+        assertEquals("https://media.api-sports.io/mma/fighters/70.png", swappedFight.getFighter2ImageUrl());
+        verify(fightRepository).saveAll(List.of(swappedFight));
+    }
+
+    @Test
     void getProfile_ComputesUfcRecordFinishBreakdownStreaksAndUpcomingFight() {
         Fighter adesanya = Fighter.builder()
                 .id(1L)
