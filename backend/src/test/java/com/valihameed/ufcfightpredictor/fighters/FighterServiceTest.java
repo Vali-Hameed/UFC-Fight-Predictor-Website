@@ -61,7 +61,7 @@ class FighterServiceTest {
         Fighter khamzat = Fighter.builder().id(5L).name("Khamzat Chimaev").normalizedName("khamzat chimaev").slug("khamzat-chimaev").category("Middleweight").active(true).build();
         Fighter shavkat = Fighter.builder().id(6L).name("Shavkat Rakhmonov").normalizedName("shavkat rakhmonov").slug("shavkat-rakhmonov").category("Welterweight").active(true).build();
 
-        when(fighterRepository.findByDirectoryFilters(isNull(), eq(true)))
+        when(fighterRepository.findByDirectoryFilters(isNull(), eq(true), isNull(), isNull()))
                 .thenReturn(List.of(jiri, jan, dricus, alex, khamzat, shavkat));
         when(fighterRepository.findDistinctCategories()).thenReturn(List.of("Light Heavyweight", "Middleweight", "Welterweight"));
         when(fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(anyString(), anyString())).thenReturn(List.of());
@@ -90,15 +90,15 @@ class FighterServiceTest {
 
     @Test
     void getDirectory_UsesSqlPaginationWhenQueryIsBlank() {
-        when(fighterRepository.searchFighters(eq(""), eq(""), eq(""), isNull(), eq(false), any()))
+        when(fighterRepository.searchFighters(eq(""), eq(""), eq(""), isNull(), eq(false), isNull(), isNull(), any()))
                 .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
         when(fighterRepository.findDistinctCategories()).thenReturn(List.of("Light Heavyweight"));
 
         FighterService.FighterDirectoryPageDto page = fighterService.getDirectory("   ", null, false, 0, 24);
 
         assertEquals(List.of("Light Heavyweight"), page.getCategories());
-        verify(fighterRepository).searchFighters(eq(""), eq(""), eq(""), isNull(), eq(false), any());
-        verify(fighterRepository, never()).findByDirectoryFilters(any(), any());
+        verify(fighterRepository).searchFighters(eq(""), eq(""), eq(""), isNull(), eq(false), isNull(), isNull(), any());
+        verify(fighterRepository, never()).findByDirectoryFilters(any(), any(), any(), any());
     }
 
     @Test

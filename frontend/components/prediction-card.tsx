@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
-import { apiFetch, FightDto, MlPredictionDto, CommunityVoteDto, toFighterSlug } from "@/lib/api";
+import { apiFetch, FightDto, FighterQuickDto, MlPredictionDto, CommunityVoteDto, toFighterSlug } from "@/lib/api";
 import { useAuth } from "@/lib/session";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -14,7 +14,44 @@ type PredictionCardProps = {
   communityVote: CommunityVoteDto | null;
   isEventStarted?: boolean;
   isArchived?: boolean;
+  fighter1Meta?: FighterQuickDto | null;
+  fighter2Meta?: FighterQuickDto | null;
 };
+
+function FighterRankBadge({ meta }: { meta?: FighterQuickDto | null }) {
+  if (!meta) return null;
+  if (meta.isChampion) {
+    return (
+      <span
+        title={`UFC ${meta.championDivision || meta.category || ""} Champion`.trim()}
+        className="mr-1.5 inline-block rounded-full border border-gold/60 bg-gold/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold align-middle"
+      >
+        C
+      </span>
+    );
+  }
+  if (meta.isInterimChampion) {
+    return (
+      <span
+        title={`Interim ${meta.championDivision || meta.category || ""} Champion`.trim()}
+        className="mr-1.5 inline-block rounded-full border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300 align-middle"
+      >
+        IC
+      </span>
+    );
+  }
+  if (meta.divisionRank != null) {
+    return (
+      <span
+        title={`#${meta.divisionRank} ${meta.category || "Ranked"}`.trim()}
+        className="mr-1.5 inline-block rounded-full border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/85 align-middle"
+      >
+        #{meta.divisionRank}
+      </span>
+    );
+  }
+  return null;
+}
 
 const methodOptions = ["Any Method", "KO/TKO", "Submission", "Decision"];
 
@@ -55,7 +92,15 @@ function FighterAvatar({ name, imageUrl }: { name: string | null | undefined; im
   );
 }
 
-export function PredictionCard({ fight, mlPrediction, communityVote, isEventStarted = false, isArchived = false }: PredictionCardProps) {
+export function PredictionCard({
+  fight,
+  mlPrediction,
+  communityVote,
+  isEventStarted = false,
+  isArchived = false,
+  fighter1Meta = null,
+  fighter2Meta = null,
+}: PredictionCardProps) {
   const { token, user, refreshUser } = useAuth();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -206,15 +251,21 @@ export function PredictionCard({ fight, mlPrediction, communityVote, isEventStar
             )}
             <h3 className={`text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
               {fight.fighter1Name ? (
-                <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="hover:text-gold hover:underline transition">
-                  {fight.fighter1Name}
-                </Link>
+                <>
+                  {!isArchived && fight.status !== "COMPLETED" && <FighterRankBadge meta={fighter1Meta} />}
+                  <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="hover:text-gold hover:underline transition">
+                    {fight.fighter1Name}
+                  </Link>
+                </>
               ) : null}
               {" vs "}
               {fight.fighter2Name ? (
-                <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="hover:text-gold hover:underline transition">
-                  {fight.fighter2Name}
-                </Link>
+                <>
+                  {!isArchived && fight.status !== "COMPLETED" && <FighterRankBadge meta={fighter2Meta} />}
+                  <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="hover:text-gold hover:underline transition">
+                    {fight.fighter2Name}
+                  </Link>
+                </>
               ) : null}
               {fight.status === "CANCELED" && <span className="ml-2 inline-block rounded-full bg-red-500/20 px-2 py-0.5 text-xs font-bold uppercase tracking-widest text-red-400 no-underline align-middle">Canceled</span>}
             </h3>

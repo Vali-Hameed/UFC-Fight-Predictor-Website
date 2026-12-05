@@ -58,13 +58,39 @@ export default async function FighterProfilePage({
       </div>
 
       {/* Hero Banner */}
-      <div className="rounded-[2rem] border border-white/10 bg-gradient-to-br from-white/8 via-white/5 to-black/40 p-6 sm:p-8">
+      <div
+        className={`rounded-[2rem] border p-6 sm:p-8 ${
+          fighter.isChampion
+            ? "border-gold/45 bg-gradient-to-br from-gold/15 via-white/5 to-black/40"
+            : "border-white/10 bg-gradient-to-br from-white/8 via-white/5 to-black/40"
+        }`}
+      >
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
           <FighterHeroAvatar name={fighter.name} photoUrl={fighter.photoUrl} />
 
           <div className="flex-1 text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-              {fighter.category && (
+              {fighter.isChampion && (
+                <span className="rounded-full border border-gold/60 bg-gold/25 px-3 py-1 text-xs font-bold uppercase tracking-[0.18em] text-gold">
+                  UFC {fighter.championDivision || fighter.category || ""} Champion
+                </span>
+              )}
+              {!fighter.isChampion && fighter.isInterimChampion && (
+                <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-bold uppercase tracking-[0.18em] text-amber-300">
+                  Interim {fighter.championDivision || fighter.category || ""} Champion
+                </span>
+              )}
+              {!fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank != null && (
+                <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-bold uppercase tracking-[0.15em] text-white">
+                  #{fighter.divisionRank} {fighter.category || "Ranked"}
+                </span>
+              )}
+              {fighter.p4pRank != null && (
+                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs font-semibold uppercase tracking-[0.15em] text-amber-200">
+                  #{fighter.p4pRank} Pound-for-Pound
+                </span>
+              )}
+              {fighter.category && !fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank == null && (
                 <span className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-gold">
                   {fighter.category}
                 </span>

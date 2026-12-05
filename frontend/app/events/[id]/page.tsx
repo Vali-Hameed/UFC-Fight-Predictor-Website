@@ -4,7 +4,7 @@ import { PredictionCard } from "@/components/prediction-card";
 import { LocalTime } from "@/components/local-time";
 import { LiveFightsList } from "./live-fights-list";
 import { CosmeticUsername } from "@/components/cosmetic-username";
-import { apiFetch, ApiResponseError, CommunityVoteDto, EventDto, FightDto, ForumThreadDto, MlPredictionDto, getEventLeaderboard, getEventDisplayStatus, formatEventDate } from "@/lib/api";
+import { apiFetch, ApiResponseError, CommunityVoteDto, EventDto, FightDto, FighterQuickDto, ForumThreadDto, MlPredictionDto, fetchFighterPhotos, getEventLeaderboard, getEventDisplayStatus, formatEventDate } from "@/lib/api";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 
@@ -78,6 +78,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const fights = await apiFetch<FightDto[]>(`/api/v1/events/${id}/fights`).catch(() => [] as FightDto[]);
   const threads = await apiFetch<ForumThreadDto[]>(`/api/v1/forum/threads?eventId=${id}`).catch(() => []);
   const leaderboard = await getEventLeaderboard(id).catch(() => []);
+  const fighterMetaMap = await fetchFighterPhotos().catch(() => ({} as Record<string, FighterQuickDto>));
 
   const fightCards: { fight: FightDto; mlPrediction: MlPredictionDto | null; communityVote: CommunityVoteDto | null }[] = [];
   for (const fight of fights) {
@@ -153,6 +154,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
               initialFights={fightCards} 
               isEventStarted={isEventStarted} 
               isArchived={isArchived} 
+              fighterMetaMap={fighterMetaMap}
             />
           </div>
         </SectionCard>

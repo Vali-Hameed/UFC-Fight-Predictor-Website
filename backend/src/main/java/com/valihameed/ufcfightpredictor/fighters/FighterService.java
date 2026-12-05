@@ -45,6 +45,11 @@ public class FighterService {
         private String stance;
         private String teamName;
         private Boolean active;
+        private Boolean isChampion;
+        private Boolean isInterimChampion;
+        private String championDivision;
+        private Integer divisionRank;
+        private Integer p4pRank;
         private int ufcWins;
         private int ufcLosses;
         private int ufcDraws;
@@ -60,6 +65,11 @@ public class FighterService {
         private String photoUrl;
         private String nickname;
         private String category;
+        private Boolean isChampion;
+        private Boolean isInterimChampion;
+        private String championDivision;
+        private Integer divisionRank;
+        private Integer p4pRank;
     }
 
     @Data
@@ -104,6 +114,11 @@ public class FighterService {
         private String teamName;
         private String gender;
         private Boolean active;
+        private Boolean isChampion;
+        private Boolean isInterimChampion;
+        private String championDivision;
+        private Integer divisionRank;
+        private Integer p4pRank;
         private int ufcWins;
         private int ufcLosses;
         private int ufcDraws;
@@ -346,6 +361,17 @@ public class FighterService {
     }
 
     public FighterDirectoryPageDto getDirectory(String q, String category, Boolean activeOnly, int page, int size) {
+        return getDirectory(q, category, activeOnly, null, null, page, size);
+    }
+
+    public FighterDirectoryPageDto getDirectory(
+            String q,
+            String category,
+            Boolean activeOnly,
+            Boolean championsOnly,
+            Boolean rankedOnly,
+            int page,
+            int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(size, 1), 60);
         String rawQ = q != null ? q.trim() : "";
@@ -359,13 +385,13 @@ public class FighterService {
 
         if (normQ.isBlank()) {
             Page<Fighter> result = fighterRepository.searchFighters(
-                    "", "", "", category, activeOnly, PageRequest.of(safePage, safeSize));
+                    "", "", "", category, activeOnly, championsOnly, rankedOnly, PageRequest.of(safePage, safeSize));
             pageFighters = result.getContent();
             totalElements = result.getTotalElements();
             totalPages = result.getTotalPages();
             last = result.isLast();
         } else {
-            List<Fighter> candidates = fighterRepository.findByDirectoryFilters(category, activeOnly);
+            List<Fighter> candidates = fighterRepository.findByDirectoryFilters(category, activeOnly, championsOnly, rankedOnly);
             String[] queryTokens = normQ.split(" ");
             List<ScoredFighter> scored = new ArrayList<>();
             for (Fighter f : candidates) {
@@ -377,6 +403,9 @@ public class FighterService {
             scored.sort((a, b) -> {
                 int cmp = Integer.compare(b.score(), a.score());
                 if (cmp != 0) return cmp;
+                int aRankPriority = rankSortBucket(a.fighter());
+                int bRankPriority = rankSortBucket(b.fighter());
+                if (aRankPriority != bRankPriority) return Integer.compare(aRankPriority, bRankPriority);
                 boolean aPhoto = hasText(a.fighter().getPhotoUrl());
                 boolean bPhoto = hasText(b.fighter().getPhotoUrl());
                 if (aPhoto != bPhoto) return aPhoto ? -1 : 1;
@@ -412,6 +441,11 @@ public class FighterService {
                     .stance(fighter.getStance())
                     .teamName(fighter.getTeamName())
                     .active(fighter.getActive())
+                    .isChampion(fighter.getIsChampion())
+                    .isInterimChampion(fighter.getIsInterimChampion())
+                    .championDivision(fighter.getChampionDivision())
+                    .divisionRank(fighter.getDivisionRank())
+                    .p4pRank(fighter.getP4pRank())
                     .ufcWins(record[0])
                     .ufcLosses(record[1])
                     .ufcDraws(record[2])
@@ -427,6 +461,13 @@ public class FighterService {
                 .last(last)
                 .categories(fighterRepository.findDistinctCategories())
                 .build();
+    }
+
+    private static int rankSortBucket(Fighter f) {
+        if (Boolean.TRUE.equals(f.getIsChampion())) return 0;
+        if (Boolean.TRUE.equals(f.getIsInterimChampion())) return 1;
+        if (f.getDivisionRank() != null) return 2 + f.getDivisionRank();
+        return 100;
     }
 
     private record ScoredFighter(Fighter fighter, int score) {}
@@ -623,6 +664,11 @@ public class FighterService {
                     .photoUrl(f.getPhotoUrl())
                     .nickname(f.getNickname())
                     .category(f.getCategory())
+                    .isChampion(f.getIsChampion())
+                    .isInterimChampion(f.getIsInterimChampion())
+                    .championDivision(f.getChampionDivision())
+                    .divisionRank(f.getDivisionRank())
+                    .p4pRank(f.getP4pRank())
                     .build();
             map.put(f.getName(), dto);
             map.putIfAbsent(f.getNormalizedName(), dto);
@@ -821,6 +867,11 @@ public class FighterService {
                 .teamName(fighter != null ? fighter.getTeamName() : null)
                 .gender(fighter != null ? fighter.getGender() : null)
                 .active(fighter != null ? fighter.getActive() : null)
+                .isChampion(fighter != null ? fighter.getIsChampion() : null)
+                .isInterimChampion(fighter != null ? fighter.getIsInterimChampion() : null)
+                .championDivision(fighter != null ? fighter.getChampionDivision() : null)
+                .divisionRank(fighter != null ? fighter.getDivisionRank() : null)
+                .p4pRank(fighter != null ? fighter.getP4pRank() : null)
                 .ufcWins(wins)
                 .ufcLosses(losses)
                 .ufcDraws(draws)

@@ -26,6 +26,7 @@ const mockMergeDuplicateEvents = jest.fn();
 const mockFetchApiSportsStatus = jest.fn();
 const mockTriggerApiSportsEnrich = jest.fn();
 const mockTriggerSyncAllFighters = jest.fn();
+const mockTriggerSyncUfcRankings = jest.fn();
 const mockWarnUser = jest.fn();
 const mockBanUser = jest.fn();
 const mockUnbanUser = jest.fn();
@@ -37,6 +38,7 @@ jest.mock("@/lib/api", () => ({
   fetchApiSportsStatus: (...args: unknown[]) => mockFetchApiSportsStatus(...args),
   triggerApiSportsEnrich: (...args: unknown[]) => mockTriggerApiSportsEnrich(...args),
   triggerSyncAllFighters: (...args: unknown[]) => mockTriggerSyncAllFighters(...args),
+  triggerSyncUfcRankings: (...args: unknown[]) => mockTriggerSyncUfcRankings(...args),
   warnUser: (...args: unknown[]) => mockWarnUser(...args),
   banUser: (...args: unknown[]) => mockBanUser(...args),
   unbanUser: (...args: unknown[]) => mockUnbanUser(...args),
@@ -461,6 +463,36 @@ describe("AdminPage", () => {
       expect(mockTriggerSyncAllFighters).toHaveBeenCalledWith("admin-token");
       expect(toast.success).toHaveBeenCalledWith(
         expect.stringContaining("Synced 650 UFC fighters")
+      );
+    });
+  });
+
+  it("syncs UFC champions and rankings from ufc.com with 0 API quota", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([]); // logs
+    mockTriggerSyncUfcRankings.mockResolvedValueOnce({
+      championsSynced: 11,
+      interimChampionsSynced: 0,
+      rankedFightersSynced: 165,
+      p4pSynced: 30,
+      lastError: null,
+    });
+
+    const user = userEvent.setup();
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    const btn = await screen.findByRole("button", { name: "Sync Champions & Rankings (0 req)" });
+    await user.click(btn);
+
+    await waitFor(() => {
+      expect(mockTriggerSyncUfcRankings).toHaveBeenCalledWith("admin-token");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("Synced 11 champions")
       );
     });
   });

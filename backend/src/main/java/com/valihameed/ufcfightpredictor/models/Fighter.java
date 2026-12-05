@@ -56,6 +56,21 @@ public class Fighter {
 
     private Boolean active;
 
+    @Column(name = "is_champion")
+    private Boolean isChampion;
+
+    @Column(name = "is_interim_champion")
+    private Boolean isInterimChampion;
+
+    @Column(name = "champion_division")
+    private String championDivision;
+
+    @Column(name = "division_rank")
+    private Integer divisionRank;
+
+    @Column(name = "p4p_rank")
+    private Integer p4pRank;
+
     @Column(name = "updated_at")
     private OffsetDateTime updatedAt;
 

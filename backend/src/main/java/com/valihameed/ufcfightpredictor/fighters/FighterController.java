@@ -36,9 +36,11 @@ public class FighterController {
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String category,
             @RequestParam(required = false) Boolean activeOnly,
+            @RequestParam(required = false) Boolean championsOnly,
+            @RequestParam(required = false) Boolean rankedOnly,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "24") int size) {
-        return ResponseEntity.ok(fighterService.getDirectory(q, category, activeOnly, page, size));
+        return ResponseEntity.ok(fighterService.getDirectory(q, category, activeOnly, championsOnly, rankedOnly, page, size));
     }
 
     @GetMapping("/profile/{slug}")

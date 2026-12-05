@@ -22,6 +22,15 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
 
     @Query("""
             SELECT f FROM Fighter f
+            WHERE f.isChampion = true
+               OR f.isInterimChampion = true
+               OR f.divisionRank IS NOT NULL
+               OR f.p4pRank IS NOT NULL
+            """)
+    List<Fighter> findAllRankedOrChampion();
+
+    @Query("""
+            SELECT f FROM Fighter f
             WHERE (
                     :normQ IS NULL OR :normQ = ''
                     OR LOWER(f.normalizedName) LIKE CONCAT('%', :normQ, '%')
@@ -33,7 +42,17 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
                   )
               AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.category, '')) = LOWER(:category))
               AND (:activeOnly IS NULL OR :activeOnly = false OR f.active = true)
-            ORDER BY CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END, f.name ASC
+              AND (:championsOnly IS NULL OR :championsOnly = false OR f.isChampion = true OR f.isInterimChampion = true)
+              AND (:rankedOnly IS NULL OR :rankedOnly = false OR f.isChampion = true OR f.isInterimChampion = true OR f.divisionRank IS NOT NULL OR f.p4pRank IS NOT NULL)
+            ORDER BY
+              CASE WHEN f.isChampion = true THEN 0
+                   WHEN f.isInterimChampion = true THEN 1
+                   WHEN f.divisionRank IS NOT NULL THEN 2
+                   ELSE 3 END,
+              COALESCE(f.divisionRank, 999) ASC,
+              COALESCE(f.p4pRank, 999) ASC,
+              CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END,
+              f.name ASC
             """)
     Page<Fighter> searchFighters(
             @Param("rawQ") String rawQ,
@@ -41,17 +60,30 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
             @Param("compactQ") String compactQ,
             @Param("category") String category,
             @Param("activeOnly") Boolean activeOnly,
+            @Param("championsOnly") Boolean championsOnly,
+            @Param("rankedOnly") Boolean rankedOnly,
             Pageable pageable);
 
     @Query("""
             SELECT f FROM Fighter f
             WHERE (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.category, '')) = LOWER(:category))
               AND (:activeOnly IS NULL OR :activeOnly = false OR f.active = true)
-            ORDER BY CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END, f.name ASC
+              AND (:championsOnly IS NULL OR :championsOnly = false OR f.isChampion = true OR f.isInterimChampion = true)
+              AND (:rankedOnly IS NULL OR :rankedOnly = false OR f.isChampion = true OR f.isInterimChampion = true OR f.divisionRank IS NOT NULL OR f.p4pRank IS NOT NULL)
+            ORDER BY
+              CASE WHEN f.isChampion = true THEN 0
+                   WHEN f.isInterimChampion = true THEN 1
+                   WHEN f.divisionRank IS NOT NULL THEN 2
+                   ELSE 3 END,
+              COALESCE(f.divisionRank, 999) ASC,
+              CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END,
+              f.name ASC
             """)
     List<Fighter> findByDirectoryFilters(
             @Param("category") String category,
-            @Param("activeOnly") Boolean activeOnly);
+            @Param("activeOnly") Boolean activeOnly,
+            @Param("championsOnly") Boolean championsOnly,
+            @Param("rankedOnly") Boolean rankedOnly);
 
     @Query("SELECT DISTINCT f.category FROM Fighter f WHERE f.category IS NOT NULL AND f.category <> '' ORDER BY f.category ASC")
     List<String> findDistinctCategories();

@@ -554,6 +554,14 @@ export type SyncFightersResultDto = {
   lastError: string | null;
 };
 
+export type RankingsSyncResultDto = {
+  championsSynced: number;
+  interimChampionsSynced: number;
+  rankedFightersSynced: number;
+  p4pSynced: number;
+  lastError: string | null;
+};
+
 export type FighterSummaryDto = {
   id: number;
   name: string;
@@ -564,6 +572,11 @@ export type FighterSummaryDto = {
   stance: string | null;
   teamName: string | null;
   active: boolean | null;
+  isChampion?: boolean | null;
+  isInterimChampion?: boolean | null;
+  championDivision?: string | null;
+  divisionRank?: number | null;
+  p4pRank?: number | null;
   ufcWins: number;
   ufcLosses: number;
   ufcDraws: number;
@@ -575,6 +588,11 @@ export type FighterQuickDto = {
   photoUrl: string | null;
   nickname: string | null;
   category: string | null;
+  isChampion?: boolean | null;
+  isInterimChampion?: boolean | null;
+  championDivision?: string | null;
+  divisionRank?: number | null;
+  p4pRank?: number | null;
 };
 
 export type FighterBoutDto = {
@@ -611,6 +629,11 @@ export type FighterProfileDto = {
   teamName: string | null;
   gender: string | null;
   active: boolean | null;
+  isChampion?: boolean | null;
+  isInterimChampion?: boolean | null;
+  championDivision?: string | null;
+  divisionRank?: number | null;
+  p4pRank?: number | null;
   ufcWins: number;
   ufcLosses: number;
   ufcDraws: number;
@@ -644,7 +667,8 @@ export function normalizeFighterName(name: string | null | undefined): string {
     .replace(/þ/g, "th").replace(/Þ/g, "Th")
     .replace(/ß/g, "ss")
     .replace(/æ/g, "ae").replace(/Æ/g, "Ae")
-    .replace(/œ/g, "oe").replace(/Œ/g, "Oe");
+    .replace(/œ/g, "oe").replace(/Œ/g, "Oe")
+    .replace(/ı/g, "i").replace(/İ/g, "I");
   return transliterated
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -664,6 +688,8 @@ export async function fetchFighterDirectory(params: {
   q?: string;
   category?: string;
   activeOnly?: boolean;
+  championsOnly?: boolean;
+  rankedOnly?: boolean;
   page?: number;
   size?: number;
 }): Promise<FighterDirectoryPageDto> {
@@ -671,6 +697,8 @@ export async function fetchFighterDirectory(params: {
   if (params.q) qs.set("q", params.q);
   if (params.category) qs.set("category", params.category);
   if (params.activeOnly) qs.set("activeOnly", "true");
+  if (params.championsOnly) qs.set("championsOnly", "true");
+  if (params.rankedOnly) qs.set("rankedOnly", "true");
   qs.set("page", String(params.page ?? 0));
   qs.set("size", String(params.size ?? 24));
   return apiFetch<FighterDirectoryPageDto>(`/api/v1/fighters/directory?${qs.toString()}`);
@@ -686,6 +714,10 @@ export async function fetchFighterPhotos(): Promise<Record<string, FighterQuickD
 
 export async function triggerSyncAllFighters(token: string): Promise<SyncFightersResultDto> {
   return apiFetch<SyncFightersResultDto>("/api/v1/admin/api-sports/sync-fighters", { method: "POST" }, token);
+}
+
+export async function triggerSyncUfcRankings(token: string): Promise<RankingsSyncResultDto> {
+  return apiFetch<RankingsSyncResultDto>("/api/v1/admin/api-sports/sync-rankings", { method: "POST" }, token);
 }
 
 export type AdminRoleDto = {

@@ -13,6 +13,7 @@ import {
   ScrapeLogDto,
   triggerApiSportsEnrich,
   triggerSyncAllFighters,
+  triggerSyncUfcRankings,
   warnUser,
   banUser,
   unbanUser,
@@ -36,6 +37,7 @@ export default function AdminPage() {
   const [apiSportsStatus, setApiSportsStatus] = useState<ApiSportsStatusDto | null>(null);
   const [enrichingApiSports, setEnrichingApiSports] = useState(false);
   const [syncingFighters, setSyncingFighters] = useState(false);
+  const [syncingRankings, setSyncingRankings] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({});
   const [selectedLogs, setSelectedLogs] = useState<Set<number>>(new Set());
 
@@ -128,6 +130,25 @@ export default function AdminPage() {
       toast.error(error?.message || "Failed to sync UFC fighters.");
     } finally {
       setSyncingFighters(false);
+    }
+  };
+
+  const handleSyncUfcRankings = async () => {
+    if (!token) return;
+    setSyncingRankings(true);
+    try {
+      const res = await triggerSyncUfcRankings(token);
+      if (res.lastError) {
+        toast.error(res.lastError);
+      } else {
+        toast.success(
+          `Synced ${res.championsSynced} champions, ${res.rankedFightersSynced} ranked contenders, and ${res.p4pSynced} P4P rankings.`
+        );
+      }
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to sync UFC rankings.");
+    } finally {
+      setSyncingRankings(false);
     }
   };
 
@@ -523,6 +544,14 @@ export default function AdminPage() {
                   className="rounded-xl border border-gold/40 bg-gold/15 px-3.5 py-2 text-xs font-semibold text-gold transition hover:bg-gold/25 disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   {syncingFighters ? "Syncing Roster..." : "Sync All UFC Fighters (~13 req)"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSyncUfcRankings}
+                  disabled={syncingRankings}
+                  className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  {syncingRankings ? "Syncing Rankings..." : "Sync Champions & Rankings (0 req)"}
                 </button>
               </div>
             </div>

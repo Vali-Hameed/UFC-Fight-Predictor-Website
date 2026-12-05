@@ -41,6 +41,7 @@ export default function FightersDirectoryPage() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [category, setCategory] = useState("");
   const [activeOnly, setActiveOnly] = useState(false);
+  const [rankFilter, setRankFilter] = useState<"all" | "champions" | "ranked">("all");
   const [page, setPage] = useState(0);
   const [fighters, setFighters] = useState<FighterSummaryDto[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -63,6 +64,8 @@ export default function FightersDirectoryPage() {
       q: debouncedQuery || undefined,
       category: category || undefined,
       activeOnly,
+      championsOnly: rankFilter === "champions" ? true : undefined,
+      rankedOnly: rankFilter === "ranked" ? true : undefined,
       page,
       size: 24,
     })
@@ -83,7 +86,7 @@ export default function FightersDirectoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, category, activeOnly, page]);
+  }, [debouncedQuery, category, activeOnly, rankFilter, page]);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
@@ -130,6 +133,32 @@ export default function FightersDirectoryPage() {
           </label>
         </div>
 
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          {([
+            { id: "all", label: "All Fighters" },
+            { id: "champions", label: "Champions" },
+            { id: "ranked", label: "Top 15 Ranked" },
+          ] as const).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setRankFilter(tab.id);
+                setPage(0);
+              }}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                rankFilter === tab.id
+                  ? tab.id === "champions"
+                    ? "border border-gold/50 bg-gold/20 text-gold"
+                    : "border border-accent/50 bg-accent/20 text-white"
+                  : "border border-white/10 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         <div className="mb-4 text-xs text-white/50">
           {loading ? "Loading fighters..." : `Showing ${fighters.length} of ${totalElements} UFC fighters`}
         </div>
@@ -150,11 +179,30 @@ export default function FightersDirectoryPage() {
               <Link
                 key={fighter.id}
                 href={`/fighters/${fighter.slug}` as Route}
-                className="group flex items-center gap-4 rounded-3xl border border-white/10 bg-white/5 p-4 transition hover:-translate-y-0.5 hover:border-gold/40 hover:bg-white/10"
+                className={`group flex items-center gap-4 rounded-3xl border p-4 transition hover:-translate-y-0.5 hover:border-gold/50 hover:bg-white/10 ${
+                  fighter.isChampion
+                    ? "border-gold/40 bg-gradient-to-br from-gold/10 via-white/5 to-white/5"
+                    : "border-white/10 bg-white/5"
+                }`}
               >
                 <FighterCardAvatar name={fighter.name} photoUrl={fighter.photoUrl} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {fighter.isChampion && (
+                      <span className="shrink-0 rounded-full border border-gold/50 bg-gold/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold">
+                        Champion
+                      </span>
+                    )}
+                    {!fighter.isChampion && fighter.isInterimChampion && (
+                      <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                        Interim
+                      </span>
+                    )}
+                    {!fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank != null && (
+                      <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/90">
+                        #{fighter.divisionRank}
+                      </span>
+                    )}
                     <h3 className="truncate text-base font-semibold text-white group-hover:text-gold transition">
                       {fighter.name}
                     </h3>
@@ -169,6 +217,11 @@ export default function FightersDirectoryPage() {
                   )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-white/60">
                     {fighter.category && <span>{fighter.category}</span>}
+                    {fighter.p4pRank != null && (
+                      <span className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                        #{fighter.p4pRank} P4P
+                      </span>
+                    )}
                     {(fighter.ufcWins > 0 || fighter.ufcLosses > 0 || fighter.ufcDraws > 0) && (
                       <span className="rounded-lg border border-gold/20 bg-gold/10 px-2 py-0.5 font-semibold text-gold">
                         UFC {fighter.ufcWins}-{fighter.ufcLosses}

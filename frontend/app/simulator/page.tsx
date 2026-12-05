@@ -47,12 +47,32 @@ function SimulatorFighterPreview({
           </div>
         )}
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-white">{name}</p>
+          <div className="flex items-center gap-1.5">
+            {info?.isChampion && (
+              <span className="shrink-0 rounded-full border border-gold/50 bg-gold/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-gold">
+                C
+              </span>
+            )}
+            {!info?.isChampion && info?.isInterimChampion && (
+              <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                IC
+              </span>
+            )}
+            {!info?.isChampion && !info?.isInterimChampion && info?.divisionRank != null && (
+              <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/90">
+                #{info.divisionRank}
+              </span>
+            )}
+            <p className="truncate text-sm font-semibold text-white">{name}</p>
+          </div>
           {info?.nickname && (
             <p className="truncate text-xs italic text-white/55">&ldquo;{info.nickname}&rdquo;</p>
           )}
           {info?.category && (
-            <p className="truncate text-xs text-white/50">{info.category}</p>
+            <p className="truncate text-xs text-white/50">
+              {info.category}
+              {info.p4pRank != null ? ` • #${info.p4pRank} P4P` : ""}
+            </p>
           )}
         </div>
       </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { apiFetch, FightDto, MlPredictionDto, CommunityVoteDto } from "@/lib/api";
+import { apiFetch, FightDto, FighterQuickDto, MlPredictionDto, CommunityVoteDto, normalizeFighterName } from "@/lib/api";
 import { PredictionCard } from "@/components/prediction-card";
 
 type FightCardData = {
@@ -15,7 +15,16 @@ type LiveFightsListProps = {
   initialFights: FightCardData[];
   isEventStarted: boolean;
   isArchived: boolean;
+  fighterMetaMap?: Record<string, FighterQuickDto>;
 };
+
+function lookupFighterMeta(
+  map: Record<string, FighterQuickDto> | undefined,
+  name: string | null | undefined
+): FighterQuickDto | null {
+  if (!map || !name) return null;
+  return map[name] ?? map[normalizeFighterName(name)] ?? null;
+}
 
 function CollapsibleCanceledFights({ fights, isEventStarted, isArchived }: { fights: FightCardData[], isEventStarted: boolean, isArchived: boolean }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -58,7 +67,7 @@ function CollapsibleCanceledFights({ fights, isEventStarted, isArchived }: { fig
   );
 }
 
-export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchived }: LiveFightsListProps) {
+export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchived, fighterMetaMap }: LiveFightsListProps) {
   const [fights, setFights] = useState<FightCardData[]>(initialFights);
 
   useEffect(() => {
@@ -100,7 +109,9 @@ export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchi
           mlPrediction={mlPrediction} 
           communityVote={communityVote} 
           isEventStarted={isEventStarted} 
-          isArchived={isArchived} 
+          isArchived={isArchived}
+          fighter1Meta={lookupFighterMeta(fighterMetaMap, fight.fighter1Name)}
+          fighter2Meta={lookupFighterMeta(fighterMetaMap, fight.fighter2Name)}
         />
       ))}
       <CollapsibleCanceledFights 

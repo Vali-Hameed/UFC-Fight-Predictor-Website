@@ -1,6 +1,7 @@
 package com.valihameed.ufcfightpredictor.scraper;
 
 import com.valihameed.ufcfightpredictor.fighters.FighterService;
+import com.valihameed.ufcfightpredictor.fighters.UfcRankingsService;
 import lombok.AllArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -15,6 +16,7 @@ public class AdminApiSportsController {
 
     private final ApiSportsMmaService apiSportsMmaService;
     private final FighterService fighterService;
+    private final UfcRankingsService ufcRankingsService;
 
     @GetMapping("/status")
     @PreAuthorize("hasRole('ADMIN')")
@@ -39,5 +41,11 @@ public class AdminApiSportsController {
     public ResponseEntity<Map<String, Integer>> backfillFightPhotos() {
         int updated = fighterService.backfillAllFightPhotos();
         return ResponseEntity.ok(Map.of("fightsBackfilled", updated));
+    }
+
+    @PostMapping("/sync-rankings")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<UfcRankingsService.RankingsSyncResultDto> syncRankings() {
+        return ResponseEntity.ok(ufcRankingsService.syncRankings());
     }
 }
