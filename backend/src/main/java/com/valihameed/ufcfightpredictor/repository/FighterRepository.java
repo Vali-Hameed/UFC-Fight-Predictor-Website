@@ -18,6 +18,7 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
     Optional<Fighter> findByNormalizedName(String normalizedName);
     Optional<Fighter> findByNameIgnoreCase(String name);
     List<Fighter> findByPhotoUrlIsNotNull();
+    long countByCategoryIgnoreCase(String category);
 
     @Query("""
             SELECT f FROM Fighter f

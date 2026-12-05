@@ -383,6 +383,11 @@ public class FighterService {
                 .build();
     }
 
+    public long countByCategory(String category) {
+        if (!hasText(category)) return 0;
+        return fighterRepository.countByCategoryIgnoreCase(category.trim());
+    }
+
     public Map<String, FighterQuickDto> getFighterPhotoMap() {
         List<Fighter> all = fighterRepository.findAll();
         Map<String, FighterQuickDto> map = new LinkedHashMap<>();

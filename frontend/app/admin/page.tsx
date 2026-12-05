@@ -120,7 +120,7 @@ export default function AdminPage() {
         toast.error(res.lastError);
       } else {
         toast.success(
-          `Synced ${res.ufcFightersSynced} UFC fighters across ${res.categoriesQueried} divisions and backfilled ${res.fightsBackfilled} fights.${res.requestsRemaining != null ? ` Quota left: ${res.requestsRemaining}` : ""}`
+          `Synced ${res.ufcFightersSynced} UFC fighters across ${res.categoriesQueried} divisions and backfilled ${res.fightsBackfilled} fights.${res.categoriesRemaining ? ` ${res.categoriesRemaining} division(s) left — click again in 1 min.` : ""}${res.requestsRemaining != null ? ` Quota left: ${res.requestsRemaining}` : ""}`
         );
       }
       await loadApiSportsStatus().catch(() => {});

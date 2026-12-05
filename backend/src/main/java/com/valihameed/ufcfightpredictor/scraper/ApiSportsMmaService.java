@@ -21,7 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
-import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +40,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ApiSportsMmaService {
 
     private static final int MAX_DAILY_ENRICH_EVENTS = 3;
+    // Stay strictly under API-Sports Free Plan 10 req/min limit (1 /categories + up to 8 division calls = 9 req/click)
+    private static final int MAX_CATEGORIES_PER_SYNC_RUN = 8;
+    // Any UFC division with fewer than this many rows is treated as not yet fully synced
+    private static final int MIN_POPULATED_CATEGORY_COUNT = 15;
+    private static final Set<String> UFC_CATEGORIES = Set.of(
+            "flyweight",
+            "bantamweight",
+            "featherweight",
+            "lightweight",
+            "welterweight",
+            "middleweight",
+            "light heavyweight",
+            "heavyweight",
+            "womens strawweight",
+            "womens flyweight",
+            "womens bantamweight",
+            "womens featherweight"
+    );
 
     private final EventRepository eventRepository;
     private final FightRepository fightRepository;
@@ -100,6 +118,7 @@ public class ApiSportsMmaService {
     @AllArgsConstructor
     public static class SyncFightersResultDto {
         private int categoriesQueried;
+        private int categoriesRemaining;
         private int ufcFightersSynced;
         private int fightsBackfilled;
         private Integer requestsRemaining;
@@ -608,29 +627,64 @@ public class ApiSportsMmaService {
                     .build();
         }
 
-        int categoriesQueried = 0;
-        int fightersSynced = 0;
-
+        // Filter strictly to the 12 UFC divisions, prioritizing divisions not yet populated in Postgres
+        List<String> allReturnedCategories = new ArrayList<>();
+        List<String> allUfcCategories = new ArrayList<>();
+        Map<String, Long> categoryCounts = new HashMap<>();
         for (JsonNode catNode : catRoot.path("response")) {
             String category = catNode.isTextual() ? catNode.asText("") : catNode.path("name").asText("");
             if (category == null || category.isBlank()) continue;
+            String trimmedCat = category.trim();
+            allReturnedCategories.add(trimmedCat);
+            if (!UFC_CATEGORIES.contains(normalizeCategoryKey(trimmedCat))) {
+                continue;
+            }
+            allUfcCategories.add(trimmedCat);
+            categoryCounts.put(trimmedCat, fighterService.countByCategory(trimmedCat));
+        }
+        log.info("API-Sports /categories returned {} total ({} matched UFC): {}",
+                allReturnedCategories.size(), allUfcCategories.size(), allReturnedCategories);
+
+        List<String> targetCategories = new ArrayList<>();
+        for (String cat : allUfcCategories) {
+            if (categoryCounts.getOrDefault(cat, 0L) < MIN_POPULATED_CATEGORY_COUNT) {
+                targetCategories.add(cat);
+            }
+        }
+        // If all UFC divisions are already populated, refresh smallest/least-populated ones (still capped at 8/click)
+        if (targetCategories.isEmpty()) {
+            targetCategories.addAll(allUfcCategories);
+        }
+        targetCategories.sort(Comparator.comparingLong(cat -> categoryCounts.getOrDefault(cat, 0L)));
+
+        int categoriesQueried = 0;
+        int fightersSynced = 0;
+        int categoriesToRunNow = Math.min(targetCategories.size(), MAX_CATEGORIES_PER_SYNC_RUN);
+
+        for (int i = 0; i < categoriesToRunNow; i++) {
+            String category = targetCategories.get(i);
 
             if (requestsRemaining != null && requestsRemaining < minRemainingQuota) {
                 log.warn("Stopping fighter sync early to preserve daily quota buffer (remaining={})", requestsRemaining);
                 break;
             }
 
-            URI catUri = UriComponentsBuilder.fromHttpUrl(baseUrl)
-                    .path("/fighters")
-                    .queryParam("category", category)
-                    .encode(StandardCharsets.UTF_8)
-                    .build()
-                    .toUri();
+            // Encode spaces (%20) and apostrophes (%27) explicitly, then pass URI so RestTemplate does NOT double-encode
+            String encodedCat = UriUtils.encodeQueryParam(category, StandardCharsets.UTF_8).replace("'", "%27");
+            URI catUri = URI.create(baseUrl + "/fighters?category=" + encodedCat);
             JsonNode fightersRoot = fetchJson(catUri);
-            categoriesQueried++;
             if (fightersRoot == null || !fightersRoot.path("response").isArray()) {
+                if (lastError != null) {
+                    String errLower = lastError.toLowerCase(Locale.ROOT);
+                    if (errLower.contains("ratelimit") || errLower.contains("rate limit") || errLower.contains("too many requests")) {
+                        log.warn("API-Sports per-minute rate limit hit during fighter sync; stopping batch early.");
+                        break;
+                    }
+                }
+                categoriesQueried++;
                 continue;
             }
+            categoriesQueried++;
 
             int matchedInCategory = 0;
             for (JsonNode fNode : fightersRoot.path("response")) {
@@ -679,13 +733,16 @@ public class ApiSportsMmaService {
                     category, fightersRoot.path("response").size(), matchedInCategory);
         }
 
+        int categoriesRemaining = Math.max(0, targetCategories.size() - categoriesQueried);
+
         // 3. Immediately backfill all existing fights in Postgres with newly cached headshots (0 API calls)
         int fightsBackfilled = fighterService.backfillAllFightPhotos();
-        log.info("API-Sports UFC fighter catalog sync complete: categories={}, ufcFightersSynced={}, fightsBackfilled={}, remainingQuota={}",
-                categoriesQueried, fightersSynced, fightsBackfilled, requestsRemaining);
+        log.info("API-Sports UFC fighter catalog sync complete: categoriesQueried={}, categoriesRemaining={}, ufcFightersSynced={}, fightsBackfilled={}, remainingQuota={}",
+                categoriesQueried, categoriesRemaining, fightersSynced, fightsBackfilled, requestsRemaining);
 
         return SyncFightersResultDto.builder()
                 .categoriesQueried(categoriesQueried)
+                .categoriesRemaining(categoriesRemaining)
                 .ufcFightersSynced(fightersSynced)
                 .fightsBackfilled(fightsBackfilled)
                 .requestsRemaining(requestsRemaining)
@@ -758,6 +815,16 @@ public class ApiSportsMmaService {
         if (val == null) return null;
         String t = val.trim();
         return (t.isBlank() || "null".equalsIgnoreCase(t) || "n/a".equalsIgnoreCase(t)) ? null : t;
+    }
+
+    private static String normalizeCategoryKey(String category) {
+        if (category == null) return "";
+        return category.trim()
+                .replace("'", "")
+                .replace("\u2019", "")
+                .replace("`", "")
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("\\s+", " ");
     }
 
     private boolean applyEnrichmentFromApiFights(List<Fight> dbFights, List<JsonNode> apiFights) {

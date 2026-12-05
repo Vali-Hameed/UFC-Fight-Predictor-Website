@@ -546,6 +546,7 @@ export async function triggerApiSportsEnrich(token: string): Promise<ApiSportsEn
 
 export type SyncFightersResultDto = {
   categoriesQueried: number;
+  categoriesRemaining?: number;
   ufcFightersSynced: number;
   fightsBackfilled: number;
   requestsRemaining: number | null;

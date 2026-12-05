@@ -347,14 +347,15 @@ class ApiSportsMmaServiceTest {
                 true, "test-key", "https://v1.mma.api-sports.io", 10, 300_000L);
 
         Fight ufcFight = Fight.builder()
-                .id(1L).fighter1Name("Alex Pereira").fighter2Name("Jan Blachowicz").build();
+                .id(1L).fighter1Name("Alex Pereira").fighter2Name("Zhang Weili").build();
         when(fightRepository.findAll()).thenReturn(List.of(ufcFight));
+        when(mockFighterService.countByCategory(anyString())).thenReturn(0L);
         when(mockFighterService.backfillAllFightPhotos()).thenReturn(12);
 
         String catsJson = """
-        { "errors": [], "response": ["Light Heavyweight"] }
+        { "errors": [], "response": ["Light Heavyweight", "Women's Strawweight", "Atomweight"] }
         """;
-        String fightersJson = """
+        String lhwJson = """
         {
           "errors": [],
           "response": [
@@ -379,6 +380,20 @@ class ApiSportsMmaServiceTest {
           ]
         }
         """;
+        String wswJson = """
+        {
+          "errors": [],
+          "response": [
+            {
+              "id": 88,
+              "name": "Weili Zhang",
+              "nickname": "Magnum",
+              "photo": "https://media.api-sports.io/mma/fighters/88.png",
+              "category": "Women's Strawweight"
+            }
+          ]
+        }
+        """;
 
         HttpHeaders headers = new HttpHeaders();
         headers.add("x-ratelimit-requests-remaining", "87");
@@ -387,12 +402,17 @@ class ApiSportsMmaServiceTest {
         when(apiSportsRestTemplate.getForEntity(
                 eq(java.net.URI.create("https://v1.mma.api-sports.io/fighters?category=Light%20Heavyweight")),
                 eq(String.class)))
-                .thenReturn(new ResponseEntity<>(fightersJson, headers, HttpStatus.OK));
+                .thenReturn(new ResponseEntity<>(lhwJson, headers, HttpStatus.OK));
+        when(apiSportsRestTemplate.getForEntity(
+                eq(java.net.URI.create("https://v1.mma.api-sports.io/fighters?category=Women%27s%20Strawweight")),
+                eq(String.class)))
+                .thenReturn(new ResponseEntity<>(wswJson, headers, HttpStatus.OK));
 
         ApiSportsMmaService.SyncFightersResultDto res = syncService.syncUfcFightersCatalog();
 
-        assertEquals(1, res.getCategoriesQueried());
-        assertEquals(1, res.getUfcFightersSynced());
+        assertEquals(2, res.getCategoriesQueried());
+        assertEquals(0, res.getCategoriesRemaining());
+        assertEquals(2, res.getUfcFightersSynced());
         assertEquals(12, res.getFightsBackfilled());
         assertEquals(87, res.getRequestsRemaining());
         verify(mockFighterService, times(1)).upsertFighter(
@@ -400,7 +420,73 @@ class ApiSportsMmaServiceTest {
                 eq("https://media.api-sports.io/mma/fighters/55.png"),
                 eq("6' 4\""), eq("205 lbs"), eq("79\""), eq("Orthodox"),
                 eq("Light Heavyweight"), eq("Teixeira MMA"), isNull(), any());
+        verify(mockFighterService, times(1)).upsertFighter(
+                eq(88L), eq("Zhang Weili"), eq("Magnum"),
+                eq("https://media.api-sports.io/mma/fighters/88.png"),
+                isNull(), isNull(), isNull(), isNull(),
+                eq("Women's Strawweight"), isNull(), isNull(), any());
         verify(mockFighterService, never()).upsertFighter(
                 eq(9999L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void syncUfcFightersCatalog_SkipsPopulatedMensDivisionsAndSyncsMissingWomensDivisions() {
+        com.valihameed.ufcfightpredictor.fighters.FighterService mockFighterService =
+                mock(com.valihameed.ufcfightpredictor.fighters.FighterService.class);
+        ApiSportsMmaService syncService = new ApiSportsMmaService(
+                eventRepository, fightRepository, apiSportsRestTemplate, new ObjectMapper(),
+                resultProcessingService, mockFighterService,
+                true, "test-api-key", "https://v1.mma.api-sports.io", 5, 300_000L);
+
+        Fight fight = Fight.builder().id(2L).fighter1Name("Valentina Shevchenko").fighter2Name("Alexa Grasso").build();
+        when(fightRepository.findAll()).thenReturn(List.of(fight));
+        when(mockFighterService.countByCategory("Heavyweight")).thenReturn(80L);
+        when(mockFighterService.countByCategory("Middleweight")).thenReturn(120L);
+        when(mockFighterService.countByCategory("Women's Flyweight")).thenReturn(2L);
+        when(mockFighterService.countByCategory("Womens Strawweight")).thenReturn(0L);
+        when(mockFighterService.backfillAllFightPhotos()).thenReturn(4);
+
+        String catsJson = """
+        { "errors": [], "response": ["Heavyweight", "Middleweight", "Women's Flyweight", "Womens Strawweight", "Super Heavyweight"] }
+        """;
+        String wflyJson = """
+        {
+          "errors": [],
+          "response": [
+            { "id": 101, "name": "Valentina Shevchenko", "photo": "https://media.api-sports.io/mma/fighters/101.png", "category": "Women's Flyweight" }
+          ]
+        }
+        """;
+        String wswJson = """
+        { "errors": [], "response": [] }
+        """;
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("x-ratelimit-requests-remaining", "80");
+        when(apiSportsRestTemplate.getForEntity(endsWith("/categories"), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(catsJson, headers, HttpStatus.OK));
+        when(apiSportsRestTemplate.getForEntity(
+                eq(java.net.URI.create("https://v1.mma.api-sports.io/fighters?category=Women%27s%20Flyweight")),
+                eq(String.class)))
+                .thenReturn(new ResponseEntity<>(wflyJson, headers, HttpStatus.OK));
+        when(apiSportsRestTemplate.getForEntity(
+                eq(java.net.URI.create("https://v1.mma.api-sports.io/fighters?category=Womens%20Strawweight")),
+                eq(String.class)))
+                .thenReturn(new ResponseEntity<>(wswJson, headers, HttpStatus.OK));
+
+        ApiSportsMmaService.SyncFightersResultDto res = syncService.syncUfcFightersCatalog();
+
+        assertEquals(2, res.getCategoriesQueried());
+        assertEquals(0, res.getCategoriesRemaining());
+        assertEquals(1, res.getUfcFightersSynced());
+        assertEquals(4, res.getFightsBackfilled());
+        verify(apiSportsRestTemplate, never()).getForEntity(
+                eq(java.net.URI.create("https://v1.mma.api-sports.io/fighters?category=Heavyweight")),
+                eq(String.class));
+        verify(mockFighterService, times(1)).upsertFighter(
+                eq(101L), eq("Valentina Shevchenko"), isNull(),
+                eq("https://media.api-sports.io/mma/fighters/101.png"),
+                isNull(), isNull(), isNull(), isNull(),
+                eq("Women's Flyweight"), isNull(), isNull(), any());
     }
 }
