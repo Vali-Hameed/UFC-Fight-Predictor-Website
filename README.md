@@ -44,14 +44,16 @@ This repository (`UFC-Fight-Predictor-Website`) serves as the core monorepo, hou
 ## ✨ Key Features
 
 - 🤖 **AI Predictions Integration**: Connects to a dedicated ML microservice to provide confidence scores and predicted fight winners.
-- 🎮 **Fight Simulator**: Interactive simulator allowing users to pit any two fighters from across divisions against each other.
+- 🥊 **UFC Fighter Profiles & Fuzzy Directory**: Dedicated `/fighters` directory and `/fighters/[slug]` profile pages featuring Tale of the Tape physicals, headshots (automatically reused on future fight cards at 0 API cost), UFC W-L-D records, KO/Sub/Dec finish breakdowns, win streaks, fight logs, and typo-/accent-/order-tolerant fuzzy search.
+- 🏆 **Live UFC Champions, Top 15 & P4P Rankings**: Automatically synced daily (`06:00 UTC`) and after every full scrape from `ufc.com/rankings` (0 API quota), with official tie labels (`T-#1`), fight-based division-move reconciliation, and cross-division rank badges (e.g., `#4 LHW`, `C (WW)`) across the fighter directory, profiles, upcoming/live fight cards, and Fight Simulator.
+- 🎮 **Fight Simulator**: Interactive simulator with fighter headshots, rank/champion badges, and direct profile links allowing users to pit any two fighters from across divisions against each other.
 - 🎨 **Modern & Dynamic UI**: Responsive, highly-interactive frontend leveraging **Framer Motion** for sleek animations and **Sonner** for real-time toast notifications.
 - 🔐 **Robust Security**: Stateless JWT-based authentication featuring secure HttpOnly cookies, refresh token rotation, BCrypt password hashing, and strict XSS input sanitization via **JSoup**.
 - 👤 **Advanced User Management**: Comprehensive profile editing, username changes with 90-day cooldowns, and full account deletion with automated data anonymization.
-- 📊 **Dynamic Leaderboards**: Tracks user prediction accuracy, win streaks, and total points in real-time.
+- 📊 **Dynamic Leaderboards**: Tracks All-Time, Per-Season (with automatic annual rollover), and Per-Event prediction accuracy, win streaks, and total points in real time.
 - 🗣️ **Interactive Forums**: Dedicated discussion threads and community polling for every fight card.
 - 🛡️ **Advanced Rate Limiting**: Token-bucket rate limiting implemented via `Bucket4j` and `Caffeine` caching to prevent abuse.
-- ⚙️ **Admin Dashboard**: Secure control panel for managing users, roles, scraper failure logs, duplicate-event merging, API-Sports quota/photo sync diagnostics, and triggering manual ML pre-warming or scraping tasks.
+- ⚙️ **Admin Dashboard**: Secure control panel for managing users, roles, scraper failure logs, duplicate-event merging, full leaderboard recalculation, API-Sports quota/fighter catalog syncing (rate-limit-safe across all 12 men's & women's UFC divisions), zero-quota UFC rankings syncing, and triggering manual ML pre-warming or scraping tasks.
 - ⚡ **3-Tier Live Results & Card Enrichment**: Polls live fights every 30s via ESPN with automatic fallback to **API-Sports MMA** (5-min quota-guarded polling + batched `/fights/results`, fighter headshots, and judges' scorecards) and a lightweight `ufc-scraper` `/trigger/live` final fallback.
 - 📧 **Automated Emails**: Integrated **Resend** API for production email delivery (registration confirmation, resending verification links, and password resets), with MailHog configured for local development.
 
@@ -93,8 +95,12 @@ UFC-Fight-Predictor-Website/
 │   └── src/main/java/.../ufcfightpredictor/
 │       ├── auth/             # JWT Authentication & Registration
 │       ├── config/           # Spring Security & Rate Limiting Configurations
+│       ├── fighters/         # Fighter Directory, Profiles, Fuzzy Search & UFC Rankings Sync
 │       ├── ml/               # ML Service Integration & Pre-warming Logic
-│       └── models/           # JPA Entities
+│       ├── models/           # JPA Entities
+│       ├── results/          # Fight Result Scoring & Leaderboard Rollbacks
+│       ├── rewards/          # Seasons, Badges & Full Leaderboard Recalculation
+│       └── scraper/          # Scraper Ingestion, ESPN Live Poller & API-Sports Tier-2 Fallback
 ├── frontend/                 # Next.js 15 App Router Frontend
 │   ├── app/                  # Pages, Routing, and Layouts
 │   ├── components/           # Reusable React UI Components
