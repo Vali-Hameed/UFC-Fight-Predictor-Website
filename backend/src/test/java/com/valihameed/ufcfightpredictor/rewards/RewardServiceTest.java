@@ -120,5 +120,23 @@ class RewardServiceTest {
             assertThat(s.getSeasonId()).isEqualTo(26L);
             assertThat(s.getTotalPoints()).isEqualTo(31);
         });
+        verify(predictionResultRepository).deleteAll(List.of(pr2Old));
+    }
+
+    @Test
+    void getOrCreateSeasonForDate_DeactivatesPreviousActiveSeasonOnCurrentYearRollover() {
+        int currentYear = OffsetDateTime.now(java.time.ZoneOffset.UTC).getYear();
+        String currentName = "SS" + (currentYear % 100);
+        Season oldActive = Season.builder().id(1L).name("SS" + ((currentYear - 1) % 100)).active(true).build();
+
+        when(seasonRepository.findByName(currentName)).thenReturn(Optional.empty());
+        when(seasonRepository.findAll()).thenReturn(List.of(oldActive));
+        when(seasonRepository.save(any(Season.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Season created = rewardService.getOrCreateSeasonForDate(OffsetDateTime.now(java.time.ZoneOffset.UTC));
+
+        assertThat(oldActive.isActive()).isFalse();
+        assertThat(created.getName()).isEqualTo(currentName);
+        assertThat(created.isActive()).isTrue();
     }
 }

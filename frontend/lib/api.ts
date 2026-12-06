@@ -384,6 +384,8 @@ export type LeaderboardStatsDto = {
   rank: number | null;
   totalPoints: number;
   winRate: number;
+  totalPredictions?: number;
+  correctPredictions?: number;
 };
 
 export type SeasonStatsDto = {

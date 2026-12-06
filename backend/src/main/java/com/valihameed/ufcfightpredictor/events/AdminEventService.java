@@ -3,12 +3,14 @@ package com.valihameed.ufcfightpredictor.events;
 import com.valihameed.ufcfightpredictor.models.*;
 import com.valihameed.ufcfightpredictor.repository.*;
 import com.valihameed.ufcfightpredictor.results.ResultProcessingService;
+import com.valihameed.ufcfightpredictor.rewards.RewardService;
 import com.valihameed.ufcfightpredictor.scraper.ScraperUtils;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,7 +22,6 @@ import java.util.*;
 
 @Slf4j
 @Service
-@AllArgsConstructor
 public class AdminEventService {
 
     private final EventRepository eventRepository;
@@ -35,6 +36,56 @@ public class AdminEventService {
     private final EventLeaderboardRepository eventLeaderboardRepository;
     private final UserBadgeRepository userBadgeRepository;
     private final ResultProcessingService resultProcessingService;
+    private final RewardService rewardService;
+
+    @Autowired
+    public AdminEventService(
+            EventRepository eventRepository,
+            FightRepository fightRepository,
+            UserPredictionRepository userPredictionRepository,
+            PredictionResultRepository predictionResultRepository,
+            CommunityVoteRepository communityVoteRepository,
+            MlPredictionRepository mlPredictionRepository,
+            ForumThreadRepository forumThreadRepository,
+            ForumPostRepository forumPostRepository,
+            ThreadSubscriptionRepository threadSubscriptionRepository,
+            EventLeaderboardRepository eventLeaderboardRepository,
+            UserBadgeRepository userBadgeRepository,
+            ResultProcessingService resultProcessingService,
+            RewardService rewardService) {
+        this.eventRepository = eventRepository;
+        this.fightRepository = fightRepository;
+        this.userPredictionRepository = userPredictionRepository;
+        this.predictionResultRepository = predictionResultRepository;
+        this.communityVoteRepository = communityVoteRepository;
+        this.mlPredictionRepository = mlPredictionRepository;
+        this.forumThreadRepository = forumThreadRepository;
+        this.forumPostRepository = forumPostRepository;
+        this.threadSubscriptionRepository = threadSubscriptionRepository;
+        this.eventLeaderboardRepository = eventLeaderboardRepository;
+        this.userBadgeRepository = userBadgeRepository;
+        this.resultProcessingService = resultProcessingService;
+        this.rewardService = rewardService;
+    }
+
+    public AdminEventService(
+            EventRepository eventRepository,
+            FightRepository fightRepository,
+            UserPredictionRepository userPredictionRepository,
+            PredictionResultRepository predictionResultRepository,
+            CommunityVoteRepository communityVoteRepository,
+            MlPredictionRepository mlPredictionRepository,
+            ForumThreadRepository forumThreadRepository,
+            ForumPostRepository forumPostRepository,
+            ThreadSubscriptionRepository threadSubscriptionRepository,
+            EventLeaderboardRepository eventLeaderboardRepository,
+            UserBadgeRepository userBadgeRepository,
+            ResultProcessingService resultProcessingService) {
+        this(eventRepository, fightRepository, userPredictionRepository, predictionResultRepository,
+                communityVoteRepository, mlPredictionRepository, forumThreadRepository, forumPostRepository,
+                threadSubscriptionRepository, eventLeaderboardRepository, userBadgeRepository,
+                resultProcessingService, null);
+    }
 
     @Data
     @Builder
@@ -186,6 +237,11 @@ public class AdminEventService {
 
         // 6. Delete duplicate source event
         eventRepository.delete(source);
+
+        // 7. If any source event had scored leaderboards or removed fights, keep all leaderboards strictly in sync
+        if (rewardService != null && (!sourceLeaderboards.isEmpty() || removedStaleFights > 0 || skippedDuplicatePredictions > 0)) {
+            rewardService.recalculateAllLeaderboards();
+        }
 
         log.info("Merged duplicate event {} ('{}') into {} ('{}'): mergedFights={}, removedStaleFights={}, movedPredictions={}, movedForumPosts={}",
                 sourceEventId, source.getName(), targetEventId, target.getName(),

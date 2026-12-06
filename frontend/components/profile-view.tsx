@@ -457,7 +457,7 @@ export function ProfileView({ initialProfile, username }: ProfileViewProps) {
               <p className="mt-1 text-2xl md:text-3xl font-semibold text-white">
                 {statsScope === "current"
                   ? (profile.currentSeasonStats?.totalPredictions ?? 0)
-                  : totalPredictions}
+                  : (profile.leaderboardStats.totalPredictions ?? totalPredictions)}
               </p>
             </div>
           </div>

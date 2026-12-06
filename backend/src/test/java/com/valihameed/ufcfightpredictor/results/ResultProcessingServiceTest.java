@@ -355,9 +355,11 @@ public class ResultProcessingServiceTest {
         underTest.processFightResult(fightId);
 
         // Old 10 pts rolled back, new 31 pts applied -> all three leaderboards strictly equal 31 pts (NOT 41!)
+        // and currentStreak stays 1 (NOT inflated to 2!)
         assertThat(lb.getTotalPoints()).isEqualTo(31);
         assertThat(lb.getTotalPredictions()).isEqualTo(1);
         assertThat(lb.getCorrectPredictions()).isEqualTo(1);
+        assertThat(lb.getCurrentStreak()).isEqualTo(1);
 
         assertThat(elb.getTotalPoints()).isEqualTo(31);
         assertThat(elb.getTotalPredictions()).isEqualTo(1);
@@ -366,6 +368,7 @@ public class ResultProcessingServiceTest {
         assertThat(slb.getTotalPoints()).isEqualTo(31);
         assertThat(slb.getTotalPredictions()).isEqualTo(1);
         assertThat(slb.getCorrectPredictions()).isEqualTo(1);
+        assertThat(slb.getCurrentStreak()).isEqualTo(1);
     }
 
     @Test

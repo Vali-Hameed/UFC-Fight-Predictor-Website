@@ -298,24 +298,47 @@ public class RewardService {
 
     /**
      * Find or create the season for a given event date (Jan 1 – Dec 31).
-     * Only marks the season active if it matches the current calendar year and no other season is active.
+     * Automatically rolls over active status when the current calendar year advances,
+     * while historical years are created inactive so only one season is active at a time.
      */
     public Season getOrCreateSeasonForDate(OffsetDateTime date) {
         OffsetDateTime effectiveDate = date != null ? date : OffsetDateTime.now(ZoneOffset.UTC);
         int year = effectiveDate.getYear();
         String seasonName = "SS" + (year % 100);
         int currentYear = OffsetDateTime.now(ZoneOffset.UTC).getYear();
+        boolean isCurrentYear = (year == currentYear);
 
-        return seasonRepository.findByName(seasonName).orElseGet(() -> {
-            boolean shouldBeActive = (year == currentYear) && seasonRepository.findByActiveTrue().isEmpty();
-            Season season = Season.builder()
-                    .name(seasonName)
-                    .startDate(OffsetDateTime.parse(year + "-01-01T00:00:00Z"))
-                    .endDate(OffsetDateTime.parse(year + "-12-31T23:59:59Z"))
-                    .active(shouldBeActive)
-                    .build();
-            return seasonRepository.save(season);
-        });
+        Optional<Season> existingOpt = seasonRepository.findByName(seasonName);
+        if (existingOpt.isPresent()) {
+            Season existing = existingOpt.get();
+            if (isCurrentYear && !existing.isActive()) {
+                deactivateOtherActiveSeasons(seasonName);
+                existing.setActive(true);
+                return seasonRepository.save(existing);
+            }
+            return existing;
+        }
+
+        if (isCurrentYear) {
+            deactivateOtherActiveSeasons(seasonName);
+        }
+
+        Season season = Season.builder()
+                .name(seasonName)
+                .startDate(OffsetDateTime.parse(year + "-01-01T00:00:00Z"))
+                .endDate(OffsetDateTime.parse(year + "-12-31T23:59:59Z"))
+                .active(isCurrentYear)
+                .build();
+        return seasonRepository.save(season);
+    }
+
+    private void deactivateOtherActiveSeasons(String keepSeasonName) {
+        for (Season s : seasonRepository.findAll()) {
+            if (s.isActive() && !keepSeasonName.equals(s.getName())) {
+                s.setActive(false);
+                seasonRepository.save(s);
+            }
+        }
     }
 
     /**
@@ -342,14 +365,24 @@ public class RewardService {
             eventMap.put(e.getId(), e);
         }
 
-        // Deduplicate by userPredictionId (keep latest PredictionResult id if any duplicates exist)
+        // Deduplicate by userPredictionId (keep latest PredictionResult id and prune stale duplicates)
         Map<Long, PredictionResult> dedupedByPrediction = new LinkedHashMap<>();
+        List<PredictionResult> duplicateResultsToDelete = new ArrayList<>();
         for (PredictionResult pr : allResults) {
             if (pr.getUserPredictionId() == null) continue;
             PredictionResult existing = dedupedByPrediction.get(pr.getUserPredictionId());
-            if (existing == null || (pr.getId() != null && (existing.getId() == null || pr.getId() > existing.getId()))) {
+            if (existing == null) {
                 dedupedByPrediction.put(pr.getUserPredictionId(), pr);
+            } else if (pr.getId() != null && (existing.getId() == null || pr.getId() > existing.getId())) {
+                duplicateResultsToDelete.add(existing);
+                dedupedByPrediction.put(pr.getUserPredictionId(), pr);
+            } else {
+                duplicateResultsToDelete.add(pr);
             }
+        }
+        if (!duplicateResultsToDelete.isEmpty()) {
+            predictionResultRepository.deleteAll(duplicateResultsToDelete);
+            log.info("Pruned {} duplicate prediction_results rows during recalculation.", duplicateResultsToDelete.size());
         }
 
         // Sort chronologically so currentStreak and bestStreak are exact

@@ -205,6 +205,8 @@ public class userController {
 	        
 	        int total = lb.getTotalPredictions() != null ? lb.getTotalPredictions() : 0;
 	        int correct = lb.getCorrectPredictions() != null ? lb.getCorrectPredictions() : 0;
+	        stats.setTotalPredictions(total);
+	        stats.setCorrectPredictions(correct);
 	        if (total > 0) {
 	            stats.setWinRate((double) correct / total);
 	        } else {
@@ -212,6 +214,8 @@ public class userController {
 	        }
 	    } else {
 	        stats.setTotalPoints(0);
+	        stats.setTotalPredictions(0);
+	        stats.setCorrectPredictions(0);
 	        stats.setWinRate(0.0);
 	    }
 
@@ -299,7 +303,16 @@ public class userController {
 
 	        historyList.add(hDto);
 	    }
-	    historyList.sort((a, b) -> Long.compare(b.getSeasonId() != null ? b.getSeasonId() : 0L, a.getSeasonId() != null ? a.getSeasonId() : 0L));
+	    historyList.sort((a, b) -> {
+	        if (a.isActive() != b.isActive()) {
+	            return a.isActive() ? -1 : 1;
+	        }
+	        String nameA = a.getSeasonName() != null ? a.getSeasonName() : "";
+	        String nameB = b.getSeasonName() != null ? b.getSeasonName() : "";
+	        int nameCmp = nameB.compareToIgnoreCase(nameA);
+	        if (nameCmp != 0) return nameCmp;
+	        return Long.compare(b.getSeasonId() != null ? b.getSeasonId() : 0L, a.getSeasonId() != null ? a.getSeasonId() : 0L);
+	    });
 	    response.setSeasonHistory(historyList);
 	    response.setBestSeasonRank(highestSeasonRank);
 	    
@@ -315,8 +328,11 @@ public class userController {
 	        
 	        List<com.valihameed.ufcfightpredictor.models.PredictionResult> results = predictionResultRepository.findByUserPredictionId(p.getId());
 	        if (!results.isEmpty()) {
-	            dto.setPointsAwarded(results.get(0).getPointsAwarded());
-	            dto.setIsWinnerCorrect(results.get(0).getIsWinnerCorrect());
+	            com.valihameed.ufcfightpredictor.models.PredictionResult latest = results.stream()
+	                    .max(java.util.Comparator.comparingLong(r -> r.getId() != null ? r.getId() : 0L))
+	                    .orElse(results.get(0));
+	            dto.setPointsAwarded(latest.getPointsAwarded());
+	            dto.setIsWinnerCorrect(latest.getIsWinnerCorrect());
 	        } else {
 	            dto.setPointsAwarded(0);
 	            dto.setIsWinnerCorrect(false);
@@ -384,6 +400,8 @@ public class userController {
 	    private Integer rank;
 	    private Integer totalPoints;
 	    private Double winRate;
+	    private Integer totalPredictions;
+	    private Integer correctPredictions;
 	}
 
 	@Data

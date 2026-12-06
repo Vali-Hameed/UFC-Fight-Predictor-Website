@@ -277,6 +277,7 @@ public class ResultProcessingService {
             if (oldPoints > 0) {
                 lb.setTotalPoints(Math.max(0, (lb.getTotalPoints() != null ? lb.getTotalPoints() : 0) - oldPoints));
                 lb.setCorrectPredictions(Math.max(0, (lb.getCorrectPredictions() != null ? lb.getCorrectPredictions() : 0) - 1));
+                lb.setCurrentStreak(Math.max(0, (lb.getCurrentStreak() != null ? lb.getCurrentStreak() : 0) - 1));
             }
             lb.setLastUpdated(OffsetDateTime.now());
             leaderboardRepository.save(lb);
@@ -302,6 +303,7 @@ public class ResultProcessingService {
                 if (oldPoints > 0) {
                     slb.setTotalPoints(Math.max(0, (slb.getTotalPoints() != null ? slb.getTotalPoints() : 0) - oldPoints));
                     slb.setCorrectPredictions(Math.max(0, (slb.getCorrectPredictions() != null ? slb.getCorrectPredictions() : 0) - 1));
+                    slb.setCurrentStreak(Math.max(0, (slb.getCurrentStreak() != null ? slb.getCurrentStreak() : 0) - 1));
                 }
                 slb.setLastUpdated(OffsetDateTime.now());
                 seasonLeaderboardRepository.save(slb);
