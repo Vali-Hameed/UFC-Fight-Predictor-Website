@@ -1,0 +1,16 @@
+# FightPicks
+
+> AI-powered UFC fight predictions, official Meta UFC rankings, fighter profiles, fight simulator, and community prediction leaderboards.
+
+## Public Pages
+- [Home](https://fightpicks.net/): Live & upcoming UFC event overview, community accuracy, and AI insights.
+- [UFC Events](https://fightpicks.net/events): Upcoming, live, and archived UFC fight cards with AI win probabilities, community vote splits, and live results.
+- [UFC Fighters Directory](https://fightpicks.net/fighters): Searchable directory of UFC champions, Top 15 ranked contenders, Pound-for-Pound rankings, active & former fighters across all 12 men's and women's divisions.
+- [Fighter Profiles](https://fightpicks.net/fighters/{slug}): Individual fighter Tale of the Tape physicals, UFC W-L-D records, KO/Sub/Dec finish rates, streaks, upcoming bouts, and complete UFC fight logs.
+- [Fight Simulator](https://fightpicks.net/simulator): Machine-learning matchup simulator for hypothetical fights across UFC divisions.
+- [Leaderboards](https://fightpicks.net/leaderboard): All-time, seasonal, and per-event community prediction rankings.
+- [Forum](https://fightpicks.net/forum): Fight card discussion threads and matchup breakdowns.
+
+## Discovery
+- [XML Sitemap](https://fightpicks.net/sitemap.xml)
+- [Robots Policy](https://fightpicks.net/robots.txt)

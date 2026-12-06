@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { Route } from "next";
 import { notFound } from "next/navigation";
@@ -7,6 +8,59 @@ import { SectionCard } from "@/components/section-card";
 import { LocalTime } from "@/components/local-time";
 import { FighterHeroAvatar } from "@/components/fighter-hero-avatar";
 import { fetchFighterProfile, FighterProfileDto } from "@/lib/api";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const fighter = await fetchFighterProfile(slug);
+    if (fighter) {
+      const statusLabel = fighter.isChampion
+        ? `UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
+        : fighter.isInterimChampion
+        ? `Interim ${fighter.championDivision || fighter.category || ""} Champion`.trim()
+        : fighter.divisionRank != null
+        ? `#${fighter.divisionRank} ${fighter.rankedDivision || fighter.category || "UFC"}`.trim()
+        : fighter.category || "UFC Fighter";
+
+      const recordStr = `${fighter.ufcWins}-${fighter.ufcLosses}${fighter.ufcDraws > 0 ? `-${fighter.ufcDraws}` : ""}`;
+      const title = `${fighter.name} (${statusLabel}) — UFC Record, Stats & Fight History | FightPicks`;
+      const description = `${fighter.name}${fighter.nickname ? ` "${fighter.nickname}"` : ""} UFC profile: ${recordStr} UFC record (${fighter.winsByKo} KO/TKO, ${fighter.winsBySubmission} Sub, ${fighter.winsByDecision} Dec)${fighter.teamName ? `, training at ${fighter.teamName}` : ""}. View Tale of the Tape stats, upcoming bouts, and fight history on FightPicks.`;
+
+      return {
+        title,
+        description,
+        alternates: {
+          canonical: `/fighters/${fighter.slug}`,
+        },
+        openGraph: {
+          title,
+          description,
+          url: `https://fightpicks.net/fighters/${fighter.slug}`,
+          type: "profile",
+          images: fighter.photoUrl
+            ? [{ url: fighter.photoUrl, alt: fighter.name }]
+            : [{ url: "/icon.png", alt: "FightPicks" }],
+        },
+        twitter: {
+          card: "summary_large_image",
+          title,
+          description,
+          images: fighter.photoUrl ? [fighter.photoUrl] : ["/icon.png"],
+        },
+      };
+    }
+  } catch {
+    // Fall back to default metadata
+  }
+  return {
+    title: "UFC Fighter Profile | FightPicks",
+    description: "UFC fighter profile, physical measurements, record, and fight history on FightPicks.",
+  };
+}
 
 function resultBadgeClasses(result: string): string {
   switch (result) {
@@ -46,8 +100,28 @@ export default async function FighterProfilePage({
       ? Math.round(((fighter.winsByKo + fighter.winsBySubmission) / fighter.ufcWins) * 100)
       : 0;
 
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    name: fighter.name,
+    alternateName: fighter.nickname || undefined,
+    image: fighter.photoUrl || undefined,
+    url: `https://fightpicks.net/fighters/${fighter.slug}`,
+    jobTitle: fighter.isChampion
+      ? `UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
+      : "UFC Mixed Martial Artist",
+    affiliation: fighter.teamName
+      ? { "@type": "SportsTeam", name: fighter.teamName }
+      : { "@type": "SportsOrganization", name: "UFC" },
+    description: `${fighter.name} UFC profile with ${fighter.ufcWins}-${fighter.ufcLosses}${fighter.ufcDraws > 0 ? `-${fighter.ufcDraws}` : ""} UFC record${fighter.category ? ` in ${fighter.category}` : ""}.`,
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <div className="flex items-center justify-between">
         <Link
           href={"/fighters" as Route}
