@@ -777,7 +777,7 @@ export function formatRankBadge(
     };
   }
   if (meta.divisionRank != null) {
-    const rankStr = meta.divisionRankTied ? `T-#${meta.divisionRank}` : `#${meta.divisionRank}`;
+    const rankStr = `#${meta.divisionRank}`;
     return {
       label: divAbbr ? `${rankStr} ${divAbbr}` : rankStr,
       title: `${rankStr} ${rankDiv ?? "Ranked"}`.trim(),

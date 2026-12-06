@@ -169,9 +169,21 @@ public class UfcRankingsService {
         int rankedSynced = 0;
         int p4pSynced = 0;
 
-        // 3. Apply division champions, interim champions, and #1-#15 contenders
-        // Always overwrite stale API-Sports category with the authoritative ufc.com/rankings division
+        // Pre-compute each fighter's latest/upcoming non-catchweight UFC fight division from Postgres
+        // so multi-division ranked fighters (e.g. Alex Pereira #1 LHW & #3 HW) map to their active division!
+        Map<String, LatestBoutInfo> latestBoutsByNorm = buildLatestBoutDivisions();
+
+        // Group non-champion contender entries by normalized fighter name to handle multi-division rankings cleanly
+        Map<String, List<ParsedDivisionEntry>> contenderEntriesByNorm = new LinkedHashMap<>();
+
+        // 3a. Apply division champions & interim champions first (always authoritative)
         for (ParsedDivisionEntry entry : parsed.divisionEntries()) {
+            if (!entry.champion() && !entry.interimChampion()) {
+                contenderEntriesByNorm
+                        .computeIfAbsent(FighterService.normalizeName(entry.fighterName()), k -> new ArrayList<>())
+                        .add(entry);
+                continue;
+            }
             Fighter fighter = findOrCreateFighter(entry.fighterName(), entry.division(), byNormalized, allFighters);
             if (fighter == null) continue;
 
@@ -200,20 +212,31 @@ public class UfcRankingsService {
                     modified.add(fighter);
                     interimSynced++;
                 }
-            } else if (entry.rank() != null) {
-                // Don't overwrite a champion's belt if they also appear ranked in another division
-                if (!Boolean.TRUE.equals(fighter.getIsChampion()) && !Boolean.TRUE.equals(fighter.getIsInterimChampion())) {
-                    if (fighter.getDivisionRank() == null || entry.rank() < fighter.getDivisionRank()) {
-                        fighter.setDivisionRank(entry.rank());
-                        fighter.setDivisionRankTied(entry.tied());
-                        fighter.setRankedDivision(entry.division());
-                        fighter.setCategory(entry.division());
-                    }
-                    fighter.setActive(true);
-                    fighter.setUpdatedAt(OffsetDateTime.now());
-                    modified.add(fighter);
-                    rankedSynced++;
-                }
+            }
+        }
+
+        // 3b. Apply #1-#15 contenders, resolving multi-division ranked fighters using their latest/upcoming UFC bout
+        for (Map.Entry<String, List<ParsedDivisionEntry>> groupEntry : contenderEntriesByNorm.entrySet()) {
+            List<ParsedDivisionEntry> entries = groupEntry.getValue();
+            if (entries.isEmpty()) continue;
+
+            LatestBoutInfo latestBout = latestBoutsByNorm.get(groupEntry.getKey());
+            ParsedDivisionEntry chosen = pickBestDivisionEntry(entries, latestBout);
+            if (chosen == null || chosen.rank() == null) continue;
+
+            Fighter fighter = findOrCreateFighter(chosen.fighterName(), chosen.division(), byNormalized, allFighters);
+            if (fighter == null) continue;
+
+            // Don't overwrite a champion's belt if they also appear ranked in another division
+            if (!Boolean.TRUE.equals(fighter.getIsChampion()) && !Boolean.TRUE.equals(fighter.getIsInterimChampion())) {
+                fighter.setDivisionRank(chosen.rank());
+                fighter.setDivisionRankTied(chosen.tied());
+                fighter.setRankedDivision(chosen.division());
+                fighter.setCategory(chosen.division());
+                fighter.setActive(true);
+                fighter.setUpdatedAt(OffsetDateTime.now());
+                modified.add(fighter);
+                rankedSynced++;
             }
         }
 
@@ -231,7 +254,7 @@ public class UfcRankingsService {
 
         // 5. Reconcile current divisions from upcoming & recent UFC fights in Postgres
         // Fixes unranked fighters with stale API-Sports categories AND detects ranked fighters who moved divisions
-        reconcileDivisionsFromFights(allFighters, byNormalized, modified);
+        reconcileDivisionsFromFights(allFighters, latestBoutsByNorm, modified);
 
         if (!modified.isEmpty()) {
             fighterRepository.saveAll(modified);
@@ -248,32 +271,40 @@ public class UfcRankingsService {
                 .build();
     }
 
-    /**
-     * Updates fighter.category from their latest/upcoming non-catchweight UFC bout in PostgreSQL.
-     * For ranked fighters who moved up/down (e.g. booked or recently fought in Heavyweight while still
-     * officially ranked #4 at Light Heavyweight), updates category to the new division while keeping
-     * rankedDivision & divisionRank intact so the UI displays e.g. "#4 LHW".
-     */
-    private void reconcileDivisionsFromFights(
-            List<Fighter> allFighters,
-            Map<String, Fighter> byNormalized,
-            Set<Fighter> modified) {
+    private record LatestBoutInfo(String division, boolean upcomingOrLive, OffsetDateTime eventDate) {}
+
+    private static ParsedDivisionEntry pickBestDivisionEntry(
+            List<ParsedDivisionEntry> entries,
+            LatestBoutInfo latestBout) {
+        if (entries.size() == 1) {
+            return entries.get(0);
+        }
+        // If ranked in multiple divisions (e.g. Alex Pereira #1 LHW & #3 HW), prefer their latest/upcoming UFC fight division
+        if (latestBout != null && latestBout.division() != null) {
+            for (ParsedDivisionEntry e : entries) {
+                if (latestBout.division().equalsIgnoreCase(e.division())) {
+                    return e;
+                }
+            }
+        }
+        return entries.stream()
+                .min(Comparator.comparingInt(e -> e.rank() != null ? e.rank() : 999))
+                .orElse(entries.get(0));
+    }
+
+    private Map<String, LatestBoutInfo> buildLatestBoutDivisions() {
+        Map<String, LatestBoutInfo> latestByNormName = new HashMap<>();
         if (fightRepository == null || eventRepository == null) {
-            return;
+            return latestByNormName;
         }
         List<Fight> allFights = fightRepository.findAll();
         if (allFights.isEmpty()) {
-            return;
+            return latestByNormName;
         }
         Map<Long, Event> eventMap = new HashMap<>();
         for (Event e : eventRepository.findAll()) {
             eventMap.put(e.getId(), e);
         }
-
-        record LatestBoutInfo(String division, boolean upcomingOrLive, OffsetDateTime eventDate) {}
-
-        Map<String, LatestBoutInfo> latestByNormName = new HashMap<>();
-        OffsetDateTime recentCutoff = OffsetDateTime.now().minusMonths(6);
 
         for (Fight f : allFights) {
             if ("CANCELED".equalsIgnoreCase(f.getStatus())) continue;
@@ -298,6 +329,23 @@ public class UfcRankingsService {
                 }
             }
         }
+        return latestByNormName;
+    }
+
+    /**
+     * Updates fighter.category from their latest/upcoming non-catchweight UFC bout in PostgreSQL.
+     * For ranked fighters who moved up/down (e.g. booked or recently fought in Heavyweight while still
+     * officially ranked #4 at Light Heavyweight), updates category to the new division while keeping
+     * rankedDivision & divisionRank intact so the UI displays e.g. "#4 LHW".
+     */
+    private void reconcileDivisionsFromFights(
+            List<Fighter> allFighters,
+            Map<String, LatestBoutInfo> latestByNormName,
+            Set<Fighter> modified) {
+        if (latestByNormName.isEmpty()) {
+            return;
+        }
+        OffsetDateTime recentCutoff = OffsetDateTime.now().minusMonths(6);
 
         for (Fighter fighter : allFighters) {
             String norm = fighter.getNormalizedName();
@@ -342,33 +390,28 @@ public class UfcRankingsService {
             return new ParsedRankings(List.of(), List.of());
         }
         Document doc = Jsoup.parse(html);
-        Elements groupings = doc.select(".view-grouping");
 
-        Set<String> seenSections = new HashSet<>();
+        // 1. Prefer official Meta UFC Rankings (.view-display-id-meta_rankings) for division rankings
+        //    when present; fall back to all .view-grouping blocks otherwise.
+        Element metaContainer = doc.selectFirst(".view-display-id-meta_rankings");
+        Elements divisionGroupings = metaContainer != null
+                ? metaContainer.select(".view-grouping")
+                : doc.select(".view-grouping");
+
+        Set<String> seenDivisions = new HashSet<>();
         List<ParsedDivisionEntry> divisionEntries = new ArrayList<>();
-        List<ParsedP4pEntry> p4pEntries = new ArrayList<>();
 
-        for (Element group : groupings) {
+        for (Element group : divisionGroupings) {
             Element headerEl = group.selectFirst(".view-grouping-header");
             if (headerEl == null) continue;
             String header = cleanWhitespace(headerEl.text());
             if (header.isBlank()) continue;
 
-            // ufc.com/rankings renders duplicate desktop/mobile blocks; process each section once
             String sectionKey = header.toLowerCase(Locale.ROOT);
-            if (!seenSections.add(sectionKey)) {
+            if (sectionKey.contains("pound-for-pound") || sectionKey.contains("pound for pound")) {
                 continue;
             }
-
-            boolean isP4p = sectionKey.contains("pound-for-pound") || sectionKey.contains("pound for pound");
-            if (isP4p) {
-                for (Element row : group.select("tbody tr")) {
-                    Integer rank = parseRankInt(textOf(row.selectFirst("td.views-field-weight-class-rank")));
-                    String name = cleanFighterName(textOfFirst(row, "td.views-field-title a", "td.views-field-title"));
-                    if (rank != null && rank >= 1 && rank <= 15 && !name.isBlank()) {
-                        p4pEntries.add(new ParsedP4pEntry(name, rank));
-                    }
-                }
+            if (!seenDivisions.add(sectionKey)) {
                 continue;
             }
 
@@ -387,29 +430,55 @@ public class UfcRankingsService {
                 }
             }
 
-            // Division section: #1 - #15 contender rows (two-pass to detect official ties accurately)
-            record RawContender(String name, boolean interim, Integer rank) {}
-            List<RawContender> rawContenders = new ArrayList<>();
-            Map<Integer, Integer> rankCounts = new HashMap<>();
-
+            // Division section: #1 - #15 contender rows (supports both Meta and Media rank cell classes)
+            int seqRank = 0;
             for (Element row : group.select("tbody tr")) {
-                Integer rank = parseRankInt(textOf(row.selectFirst("td.views-field-weight-class-rank")));
+                Integer parsedRank = parseRankInt(textOfFirst(
+                        row, "td.views-field-meta-weight-class-rank", "td.views-field-weight-class-rank"));
                 String rawName = textOfFirst(row, "td.views-field-title a", "td.views-field-title");
                 String rowLower = row.text().toLowerCase(Locale.ROOT);
                 boolean isInterim = rowLower.contains("interim") || rowLower.matches(".*\\(ic\\).*");
                 String name = cleanFighterName(rawName);
-                if (!name.isBlank() && (isInterim || (rank != null && rank >= 1 && rank <= 15))) {
-                    rawContenders.add(new RawContender(name, isInterim, rank));
-                    if (!isInterim && rank != null) {
-                        rankCounts.merge(rank, 1, Integer::sum);
+                if (name.isBlank()) continue;
+
+                if (isInterim) {
+                    divisionEntries.add(new ParsedDivisionEntry(
+                            name, divisionName, false, true, parsedRank != null ? parsedRank : 1, false));
+                } else if (parsedRank != null && parsedRank >= 1 && parsedRank <= 15) {
+                    seqRank = Math.max(seqRank + 1, parsedRank);
+                    if (seqRank <= 15) {
+                        divisionEntries.add(new ParsedDivisionEntry(
+                                name, divisionName, false, false, seqRank, false));
                     }
                 }
             }
+        }
 
-            for (RawContender rc : rawContenders) {
-                boolean isTied = !rc.interim() && rc.rank() != null && rankCounts.getOrDefault(rc.rank(), 0) > 1;
-                divisionEntries.add(new ParsedDivisionEntry(
-                        rc.name(), divisionName, false, rc.interim(), rc.rank(), isTied));
+        // 2. Always parse Men's & Women's Pound-for-Pound rankings from the full document
+        Set<String> seenP4p = new HashSet<>();
+        List<ParsedP4pEntry> p4pEntries = new ArrayList<>();
+        for (Element group : doc.select(".view-grouping")) {
+            Element headerEl = group.selectFirst(".view-grouping-header");
+            if (headerEl == null) continue;
+            String header = cleanWhitespace(headerEl.text());
+            String sectionKey = header.toLowerCase(Locale.ROOT);
+            if (!sectionKey.contains("pound-for-pound") && !sectionKey.contains("pound for pound")) {
+                continue;
+            }
+            if (!seenP4p.add(sectionKey)) {
+                continue;
+            }
+            int p4pSeq = 0;
+            for (Element row : group.select("tbody tr")) {
+                Integer parsedRank = parseRankInt(textOfFirst(
+                        row, "td.views-field-meta-weight-class-rank", "td.views-field-weight-class-rank"));
+                String name = cleanFighterName(textOfFirst(row, "td.views-field-title a", "td.views-field-title"));
+                if (parsedRank != null && parsedRank >= 1 && parsedRank <= 15 && !name.isBlank()) {
+                    p4pSeq = Math.max(p4pSeq + 1, parsedRank);
+                    if (p4pSeq <= 15) {
+                        p4pEntries.add(new ParsedP4pEntry(name, p4pSeq));
+                    }
+                }
             }
         }
 

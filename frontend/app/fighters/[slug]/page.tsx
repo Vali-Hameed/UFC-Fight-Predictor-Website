@@ -82,8 +82,7 @@ export default async function FighterProfilePage({
               )}
               {!fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank != null && (
                 <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-bold uppercase tracking-[0.15em] text-white">
-                  {fighter.divisionRankTied ? `T-#${fighter.divisionRank}` : `#${fighter.divisionRank}`}{" "}
-                  {fighter.rankedDivision || fighter.category || "Ranked"}
+                  #{fighter.divisionRank} {fighter.rankedDivision || fighter.category || "Ranked"}
                 </span>
               )}
               {fighter.category &&

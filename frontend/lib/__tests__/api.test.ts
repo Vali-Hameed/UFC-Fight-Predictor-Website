@@ -296,7 +296,7 @@ describe("Named API functions", () => {
 });
 
 describe("formatRankBadge", () => {
-  it("labels official ties as T-#1 and cross-division ranks with abbreviated division", async () => {
+  it("formats clean sequential ranks and cross-division badges with abbreviated division", async () => {
     const { formatRankBadge } = await import("@/lib/api");
 
     expect(
@@ -305,7 +305,7 @@ describe("formatRankBadge", () => {
         "Featherweight",
         true
       )
-    ).toEqual({ label: "T-#1", title: "T-#1 Featherweight", variant: "ranked" });
+    ).toEqual({ label: "#1", title: "#1 Featherweight", variant: "ranked" });
 
     expect(
       formatRankBadge(

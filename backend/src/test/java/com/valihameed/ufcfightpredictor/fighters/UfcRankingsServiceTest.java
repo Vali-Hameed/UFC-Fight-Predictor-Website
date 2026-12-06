@@ -157,9 +157,17 @@ class UfcRankingsServiceTest {
     }
 
     @Test
-    void parseRankingsHtml_DetectsOfficialDivisionTies() {
+    void parseRankingsHtml_BreaksOfficialDivisionAndP4pTiesSequentiallyByRowOrder() {
         String html = """
                 <html><body>
+                  <div class="view-grouping">
+                    <div class="view-grouping-header">Men's Pound-for-Pound Top Rank</div>
+                    <table><tbody>
+                      <tr><td class="views-field-weight-class-rank">1</td><td class="views-field-title"><a href="#">Islam Makhachev</a></td></tr>
+                      <tr><td class="views-field-weight-class-rank">1</td><td class="views-field-title"><a href="#">Alexander Volkanovski</a></td></tr>
+                      <tr><td class="views-field-weight-class-rank">3</td><td class="views-field-title"><a href="#">Petr Yan</a></td></tr>
+                    </tbody></table>
+                  </div>
                   <div class="view-grouping">
                     <div class="view-grouping-header">Flyweight</div>
                     <div class="rankings--athlete--champion"><h5><a href="#">Joshua Van</a></h5></div>
@@ -174,10 +182,14 @@ class UfcRankingsServiceTest {
 
         UfcRankingsService.ParsedRankings parsed = UfcRankingsService.parseRankingsHtml(html);
 
+        assertEquals(1, parsed.p4pEntries().get(0).rank());
+        assertEquals(2, parsed.p4pEntries().get(1).rank());
+        assertEquals(3, parsed.p4pEntries().get(2).rank());
+
         assertTrue(parsed.divisionEntries().stream().anyMatch(
-                e -> e.fighterName().equals("Manel Kape") && Integer.valueOf(1).equals(e.rank()) && e.tied()));
+                e -> e.fighterName().equals("Manel Kape") && Integer.valueOf(1).equals(e.rank()) && !e.tied()));
         assertTrue(parsed.divisionEntries().stream().anyMatch(
-                e -> e.fighterName().equals("Alexandre Pantoja") && Integer.valueOf(1).equals(e.rank()) && e.tied()));
+                e -> e.fighterName().equals("Alexandre Pantoja") && Integer.valueOf(2).equals(e.rank()) && !e.tied()));
         assertTrue(parsed.divisionEntries().stream().anyMatch(
                 e -> e.fighterName().equals("Brandon Royval") && Integer.valueOf(3).equals(e.rank()) && !e.tied()));
     }
@@ -266,5 +278,56 @@ class UfcRankingsServiceTest {
         assertEquals("Women's Flyweight", UfcRankingsService.extractCanonicalDivision("Womens Flyweight"));
         assertNull(UfcRankingsService.extractCanonicalDivision("Catch Weight Bout"));
         assertNull(UfcRankingsService.extractCanonicalDivision("Open Weight"));
+    }
+
+    @Test
+    void parseRankingsHtml_PrefersMetaRankingsOverLegacyMediaRankingsWhileKeepingP4p() {
+        String html = """
+                <html><body>
+                  <div class="view-display-id-block_1">
+                    <div class="view-grouping">
+                      <div class="view-grouping-header">Men's Pound-for-Pound Top Rank</div>
+                      <table><tbody>
+                        <tr><td class="views-field-weight-class-rank">1</td><td class="views-field-title"><a href="#">Islam Makhachev</a></td></tr>
+                      </tbody></table>
+                    </div>
+                    <div class="view-grouping">
+                      <div class="view-grouping-header">Welterweight</div>
+                      <div class="rankings--athlete--champion"><h5><a href="#">Islam Makhachev</a></h5></div>
+                      <table><tbody>
+                        <tr><td class="views-field-weight-class-rank">1</td><td class="views-field-title"><a href="#">Ian Machado Garry</a></td></tr>
+                      </tbody></table>
+                    </div>
+                  </div>
+                  <div class="view-display-id-meta_rankings">
+                    <div class="view-grouping">
+                      <div class="view-grouping-header">Welterweight</div>
+                      <div class="rankings--athlete--champion"><h5><a href="#">Islam Makhachev</a></h5></div>
+                      <table><tbody>
+                        <tr><td class="views-field-meta-weight-class-rank">1</td><td class="views-field-title"><a href="#">Carlos Prates</a></td></tr>
+                        <tr><td class="views-field-meta-weight-class-rank">2</td><td class="views-field-title"><a href="#">Ian Machado Garry</a></td></tr>
+                      </tbody></table>
+                    </div>
+                    <div class="view-grouping">
+                      <div class="view-grouping-header">Heavyweight</div>
+                      <div class="rankings--athlete--champion"><h5><a href="#">Ciryl Gane</a></h5></div>
+                      <table><tbody>
+                        <tr><td class="views-field-meta-weight-class-rank">3</td><td class="views-field-title"><a href="#">Alex Pereira</a></td></tr>
+                      </tbody></table>
+                    </div>
+                  </div>
+                </body></html>
+                """;
+
+        UfcRankingsService.ParsedRankings parsed = UfcRankingsService.parseRankingsHtml(html);
+
+        assertEquals(1, parsed.p4pEntries().size());
+        assertEquals("Islam Makhachev", parsed.p4pEntries().get(0).fighterName());
+        assertTrue(parsed.divisionEntries().stream().anyMatch(
+                e -> e.fighterName().equals("Carlos Prates") && e.division().equals("Welterweight") && Integer.valueOf(1).equals(e.rank())));
+        assertTrue(parsed.divisionEntries().stream().anyMatch(
+                e -> e.fighterName().equals("Ian Machado Garry") && e.division().equals("Welterweight") && Integer.valueOf(2).equals(e.rank())));
+        assertTrue(parsed.divisionEntries().stream().anyMatch(
+                e -> e.fighterName().equals("Alex Pereira") && e.division().equals("Heavyweight") && Integer.valueOf(3).equals(e.rank())));
     }
 }
