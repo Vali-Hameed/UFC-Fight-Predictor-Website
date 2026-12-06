@@ -682,6 +682,11 @@ public class FighterService {
         return fighterRepository.countByCategoryIgnoreCase(category.trim());
     }
 
+    public long countWithPhotoByCategory(String category) {
+        if (!hasText(category)) return 0;
+        return fighterRepository.countByCategoryIgnoreCaseAndPhotoUrlIsNotNull(category.trim());
+    }
+
     public Map<String, FighterQuickDto> getFighterPhotoMap() {
         List<Fighter> all = fighterRepository.findAll();
         Map<String, FighterQuickDto> map = new LinkedHashMap<>();

@@ -640,7 +640,9 @@ public class ApiSportsMmaService {
                 continue;
             }
             allUfcCategories.add(trimmedCat);
-            categoryCounts.put(trimmedCat, fighterService.countByCategory(trimmedCat));
+            // Count only fighters that actually have a headshot photo so photo-less rows created by
+            // UfcRankingsService never trick the catalog sync into skipping an unsynced division.
+            categoryCounts.put(trimmedCat, fighterService.countWithPhotoByCategory(trimmedCat));
         }
         log.info("API-Sports /categories returned {} total ({} matched UFC): {}",
                 allReturnedCategories.size(), allUfcCategories.size(), allReturnedCategories);

@@ -29,8 +29,10 @@ import java.util.*;
 public class UfcRankingsService {
 
     private static final String DEFAULT_RANKINGS_URL = "https://www.ufc.com/rankings";
+    private static final String UFC_BASE_URL = "https://www.ufc.com";
     private static final int MIN_VALID_CHAMPIONS = 5;
     private static final int MIN_VALID_RANKED = 30;
+    private static final int MAX_ATHLETE_PHOTO_FETCHES_PER_SYNC = 30;
 
     private final FighterRepository fighterRepository;
     private final FighterService fighterService;
@@ -81,7 +83,9 @@ public class UfcRankingsService {
             boolean champion,
             boolean interimChampion,
             Integer rank,
-            boolean tied) {}
+            boolean tied,
+            String photoUrl,
+            String athletePath) {}
 
     public record ParsedP4pEntry(String fighterName, int rank) {}
 
@@ -195,6 +199,9 @@ public class UfcRankingsService {
                 fighter.setDivisionRank(null);
                 fighter.setDivisionRankTied(false);
                 fighter.setCategory(entry.division());
+                if ((fighter.getPhotoUrl() == null || fighter.getPhotoUrl().isBlank()) && entry.photoUrl() != null) {
+                    fighter.setPhotoUrl(entry.photoUrl());
+                }
                 fighter.setActive(true);
                 fighter.setUpdatedAt(OffsetDateTime.now());
                 modified.add(fighter);
@@ -207,6 +214,9 @@ public class UfcRankingsService {
                     fighter.setDivisionRank(entry.rank());
                     fighter.setDivisionRankTied(false);
                     fighter.setCategory(entry.division());
+                    if ((fighter.getPhotoUrl() == null || fighter.getPhotoUrl().isBlank()) && entry.photoUrl() != null) {
+                        fighter.setPhotoUrl(entry.photoUrl());
+                    }
                     fighter.setActive(true);
                     fighter.setUpdatedAt(OffsetDateTime.now());
                     modified.add(fighter);
@@ -216,6 +226,7 @@ public class UfcRankingsService {
         }
 
         // 3b. Apply #1-#15 contenders, resolving multi-division ranked fighters using their latest/upcoming UFC bout
+        Map<Fighter, String> missingPhotoAthletePaths = new LinkedHashMap<>();
         for (Map.Entry<String, List<ParsedDivisionEntry>> groupEntry : contenderEntriesByNorm.entrySet()) {
             List<ParsedDivisionEntry> entries = groupEntry.getValue();
             if (entries.isEmpty()) continue;
@@ -238,6 +249,24 @@ public class UfcRankingsService {
                 modified.add(fighter);
                 rankedSynced++;
             }
+            if ((fighter.getPhotoUrl() == null || fighter.getPhotoUrl().isBlank())
+                    && chosen.athletePath() != null && !chosen.athletePath().isBlank()) {
+                missingPhotoAthletePaths.putIfAbsent(fighter, chosen.athletePath());
+            }
+        }
+
+        // 3c. Fetch official ufc.com headshots (0 API-Sports quota) for any ranked contenders still missing a photo
+        int photosFetchedFromUfc = 0;
+        for (Map.Entry<Fighter, String> entry : missingPhotoAthletePaths.entrySet()) {
+            if (photosFetchedFromUfc >= MAX_ATHLETE_PHOTO_FETCHES_PER_SYNC) break;
+            Fighter fighter = entry.getKey();
+            String fetchedUrl = fetchAthleteHeadshotSafely(fighter.getName(), entry.getValue());
+            if (fetchedUrl != null) {
+                fighter.setPhotoUrl(fetchedUrl);
+                fighter.setUpdatedAt(OffsetDateTime.now());
+                modified.add(fighter);
+                photosFetchedFromUfc++;
+            }
         }
 
         // 4. Apply Men's & Women's Pound-for-Pound rankings
@@ -258,10 +287,13 @@ public class UfcRankingsService {
 
         if (!modified.isEmpty()) {
             fighterRepository.saveAll(modified);
+            if (fighterService != null) {
+                fighterService.backfillAllFightPhotos();
+            }
         }
 
-        log.info("UFC rankings sync complete: champions={}, interim={}, ranked={}, p4p={}",
-                championsSynced, interimSynced, rankedSynced, p4pSynced);
+        log.info("UFC rankings sync complete: champions={}, interim={}, ranked={}, p4p={}, ufcPhotosFetched={}",
+                championsSynced, interimSynced, rankedSynced, p4pSynced, photosFetchedFromUfc);
 
         return RankingsSyncResultDto.builder()
                 .championsSynced(championsSynced)
@@ -418,15 +450,18 @@ public class UfcRankingsService {
             String canonicalDivision = extractCanonicalDivision(header);
             String divisionName = canonicalDivision != null ? canonicalDivision : header;
 
-            // Division section: Champion block
+            // Division section: Champion block (includes official UFC champion headshot right on the page)
             Element champBlock = group.selectFirst(".rankings--athlete--champion");
             if (champBlock != null) {
                 String champName = cleanFighterName(textOfFirst(champBlock, "h5 a", "h5"));
                 String blockTextLower = champBlock.text().toLowerCase(Locale.ROOT);
                 boolean isInterim = blockTextLower.contains("interim");
+                String champImgUrl = extractImageUrl(champBlock.selectFirst("img"));
+                Element champLink = champBlock.selectFirst("h5 a");
+                String champHref = champLink != null ? cleanAthletePath(champLink.attr("href")) : null;
                 if (!champName.isBlank()) {
                     divisionEntries.add(new ParsedDivisionEntry(
-                            champName, divisionName, !isInterim, isInterim, isInterim ? 1 : null, false));
+                            champName, divisionName, !isInterim, isInterim, isInterim ? 1 : null, false, champImgUrl, champHref));
                 }
             }
 
@@ -436,6 +471,8 @@ public class UfcRankingsService {
                 Integer parsedRank = parseRankInt(textOfFirst(
                         row, "td.views-field-meta-weight-class-rank", "td.views-field-weight-class-rank"));
                 String rawName = textOfFirst(row, "td.views-field-title a", "td.views-field-title");
+                Element titleLink = row.selectFirst("td.views-field-title a");
+                String athletePath = titleLink != null ? cleanAthletePath(titleLink.attr("href")) : null;
                 String rowLower = row.text().toLowerCase(Locale.ROOT);
                 boolean isInterim = rowLower.contains("interim") || rowLower.matches(".*\\(ic\\).*");
                 String name = cleanFighterName(rawName);
@@ -443,12 +480,12 @@ public class UfcRankingsService {
 
                 if (isInterim) {
                     divisionEntries.add(new ParsedDivisionEntry(
-                            name, divisionName, false, true, parsedRank != null ? parsedRank : 1, false));
+                            name, divisionName, false, true, parsedRank != null ? parsedRank : 1, false, null, athletePath));
                 } else if (parsedRank != null && parsedRank >= 1 && parsedRank <= 15) {
                     seqRank = Math.max(seqRank + 1, parsedRank);
                     if (seqRank <= 15) {
                         divisionEntries.add(new ParsedDivisionEntry(
-                                name, divisionName, false, false, seqRank, false));
+                                name, divisionName, false, false, seqRank, false, null, athletePath));
                     }
                 }
             }
@@ -549,6 +586,67 @@ public class UfcRankingsService {
             if (FighterService.isStrictNameMatch(f.getName(), name)) {
                 return f;
             }
+        }
+        return null;
+    }
+
+    protected String fetchAthleteHeadshotSafely(String fighterName, String athletePath) {
+        if (!enabled || athletePath == null || athletePath.isBlank()) {
+            return null;
+        }
+        try {
+            String url = athletePath.startsWith("http") ? athletePath : (UFC_BASE_URL + athletePath);
+            Document doc = Jsoup.connect(url)
+                    .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                    .timeout(8_000)
+                    .get();
+            return extractAthleteHeadshotFromDoc(doc, fighterName);
+        } catch (Exception e) {
+            log.debug("Could not fetch ufc.com headshot for {} ({}): {}", fighterName, athletePath, e.getMessage());
+            return null;
+        }
+    }
+
+    static String extractAthleteHeadshotFromDoc(Document doc, String fighterName) {
+        if (doc == null) return null;
+        String norm = FighterService.normalizeName(fighterName);
+        String[] parts = norm.split(" ");
+        String lastNameUpper = parts.length > 0 ? parts[parts.length - 1].toUpperCase(Locale.ROOT) : "";
+
+        // 1. Prefer cropped event headshot matching the fighter's surname (sharpest avatar framing)
+        if (lastNameUpper.length() >= 3) {
+            for (Element img : doc.select("img[src*=event_results_athlete_headshot]")) {
+                String src = extractImageUrl(img);
+                if (src != null && src.toUpperCase(Locale.ROOT).contains(lastNameUpper)) {
+                    return src;
+                }
+            }
+        }
+        // 2. Fallback to the athlete's own hero profile portrait
+        String hero = extractImageUrl(doc.selectFirst("img.hero-profile__image, .hero-profile__image-wrap img"));
+        if (hero != null) return hero;
+        for (Element img : doc.select("img[src*=athlete_bio_full_body]")) {
+            String src = extractImageUrl(img);
+            if (src != null) return src;
+        }
+        return null;
+    }
+
+    private static String extractImageUrl(Element img) {
+        if (img == null) return null;
+        String src = img.attr("src").trim();
+        if (src.isBlank()) return null;
+        if (src.startsWith("//")) return "https:" + src;
+        if (src.startsWith("/")) return UFC_BASE_URL + src;
+        return (src.startsWith("http://") || src.startsWith("https://")) ? src : null;
+    }
+
+    private static String cleanAthletePath(String href) {
+        if (href == null) return null;
+        String t = href.trim();
+        if (t.isBlank() || t.equals("#")) return null;
+        if (t.startsWith("/athlete/") || t.startsWith("https://www.ufc.com/athlete/") || t.startsWith("https://ufc.com/athlete/")) {
+            return t;
         }
         return null;
     }

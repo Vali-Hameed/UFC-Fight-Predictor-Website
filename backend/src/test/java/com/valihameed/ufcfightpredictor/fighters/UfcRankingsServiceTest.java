@@ -330,4 +330,44 @@ class UfcRankingsServiceTest {
         assertTrue(parsed.divisionEntries().stream().anyMatch(
                 e -> e.fighterName().equals("Alex Pereira") && e.division().equals("Heavyweight") && Integer.valueOf(3).equals(e.rank())));
     }
+
+    @Test
+    void extractChampionPhotoAndAthleteHeadshot_PrefersMatchingSurnameHeadshotOverOpponent() {
+        String rankingsHtml = """
+                <html><body>
+                  <div class="view-display-id-meta_rankings">
+                    <div class="view-grouping">
+                      <div class="view-grouping-header">Middleweight</div>
+                      <div class="rankings--athlete--champion">
+                        <img src="https://ufc.com/images/styles/athlete_profile_listing_medium_1x/s3/STRICKLAND_SEAN_BELT.png" />
+                        <h5><a href="/athlete/sean-strickland">Sean Strickland</a></h5>
+                      </div>
+                      <table><tbody>
+                        <tr><td class="views-field-meta-weight-class-rank">1</td><td class="views-field-title"><a href="/athlete/khamzat-chimaev">Khamzat Chimaev</a></td></tr>
+                      </tbody></table>
+                    </div>
+                  </div>
+                </body></html>
+                """;
+
+        UfcRankingsService.ParsedRankings parsed = UfcRankingsService.parseRankingsHtml(rankingsHtml);
+        UfcRankingsService.ParsedDivisionEntry strickland = parsed.divisionEntries().stream()
+                .filter(e -> e.fighterName().equals("Sean Strickland")).findFirst().orElseThrow();
+        assertEquals("https://ufc.com/images/styles/athlete_profile_listing_medium_1x/s3/STRICKLAND_SEAN_BELT.png", strickland.photoUrl());
+
+        UfcRankingsService.ParsedDivisionEntry chimaev = parsed.divisionEntries().stream()
+                .filter(e -> e.fighterName().equals("Khamzat Chimaev")).findFirst().orElseThrow();
+        assertEquals("/athlete/khamzat-chimaev", chimaev.athletePath());
+
+        String jiriAthleteHtml = """
+                <html><body>
+                  <img class="hero-profile__image" src="https://ufc.com/images/styles/athlete_bio_full_body/s3/PROCHAZKA_JIRI_L.png" />
+                  <img src="https://ufc.com/images/styles/event_results_athlete_headshot/s3/STIRLING_NAVAJO_11-21.png" />
+                  <img src="https://ufc.com/images/styles/event_results_athlete_headshot/s3/PROCHAZKA_JIRI_11-21.png" />
+                </body></html>
+                """;
+        String jiriHeadshot = UfcRankingsService.extractAthleteHeadshotFromDoc(
+                org.jsoup.Jsoup.parse(jiriAthleteHtml), "Jiří Procházka");
+        assertEquals("https://ufc.com/images/styles/event_results_athlete_headshot/s3/PROCHAZKA_JIRI_11-21.png", jiriHeadshot);
+    }
 }

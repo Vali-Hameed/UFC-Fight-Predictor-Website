@@ -349,7 +349,7 @@ class ApiSportsMmaServiceTest {
         Fight ufcFight = Fight.builder()
                 .id(1L).fighter1Name("Alex Pereira").fighter2Name("Zhang Weili").build();
         when(fightRepository.findAll()).thenReturn(List.of(ufcFight));
-        when(mockFighterService.countByCategory(anyString())).thenReturn(0L);
+        when(mockFighterService.countWithPhotoByCategory(anyString())).thenReturn(0L);
         when(mockFighterService.backfillAllFightPhotos()).thenReturn(12);
 
         String catsJson = """
@@ -440,10 +440,10 @@ class ApiSportsMmaServiceTest {
 
         Fight fight = Fight.builder().id(2L).fighter1Name("Valentina Shevchenko").fighter2Name("Alexa Grasso").build();
         when(fightRepository.findAll()).thenReturn(List.of(fight));
-        when(mockFighterService.countByCategory("Heavyweight")).thenReturn(80L);
-        when(mockFighterService.countByCategory("Middleweight")).thenReturn(120L);
-        when(mockFighterService.countByCategory("Women's Flyweight")).thenReturn(2L);
-        when(mockFighterService.countByCategory("Womens Strawweight")).thenReturn(0L);
+        when(mockFighterService.countWithPhotoByCategory("Heavyweight")).thenReturn(80L);
+        when(mockFighterService.countWithPhotoByCategory("Middleweight")).thenReturn(120L);
+        when(mockFighterService.countWithPhotoByCategory("Women's Flyweight")).thenReturn(2L);
+        when(mockFighterService.countWithPhotoByCategory("Womens Strawweight")).thenReturn(0L);
         when(mockFighterService.backfillAllFightPhotos()).thenReturn(4);
 
         String catsJson = """
