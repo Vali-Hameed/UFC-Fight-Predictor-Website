@@ -89,6 +89,10 @@ public class UfcRankingsService {
             List<ParsedDivisionEntry> divisionEntries,
             List<ParsedP4pEntry> p4pEntries) {}
 
+    public boolean isEnabled() {
+        return enabled;
+    }
+
     /**
      * Daily automatic sync of official UFC champions and Top 15 / P4P rankings from ufc.com/rankings (0 API quota).
      */

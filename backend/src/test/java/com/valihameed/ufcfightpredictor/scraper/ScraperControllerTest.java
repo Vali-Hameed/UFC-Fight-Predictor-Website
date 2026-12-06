@@ -42,6 +42,7 @@ public class ScraperControllerTest {
     @MockBean private userRepository userRepository;
     @MockBean private ResultProcessingService resultProcessingService;
     @MockBean private com.valihameed.ufcfightpredictor.fighters.FighterService fighterService;
+    @MockBean private com.valihameed.ufcfightpredictor.fighters.UfcRankingsService ufcRankingsService;
     @MockBean private com.valihameed.ufcfightpredictor.security.JwtService jwtService;
     @MockBean private org.springframework.security.core.userdetails.UserDetailsService userDetailsService;
 
@@ -203,5 +204,28 @@ public class ScraperControllerTest {
                 .andExpect(jsonPath("$[0].fighter1ImageUrl").value("https://media.api-sports.io/mma/fighters/70.png"))
                 .andExpect(jsonPath("$[0].fighter2ImageUrl").doesNotExist())
                 .andExpect(jsonPath("$[0].resultWinner").value("Roman Kopylov"));
+    }
+
+    @Test
+    void upsertRoster_TriggersRankingsSyncWithoutFailingOnError() throws Exception {
+        java.nio.file.Path rosterPath = java.nio.file.Paths.get("data/fighters.json");
+        byte[] originalBytes = java.nio.file.Files.exists(rosterPath)
+                ? java.nio.file.Files.readAllBytes(rosterPath)
+                : null;
+        try {
+            given(ufcRankingsService.isEnabled()).willReturn(true);
+            given(ufcRankingsService.syncRankings()).willThrow(new RuntimeException("ufc.com timeout"));
+
+            mockMvc.perform(post("/api/v1/internal/scraper/roster")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"Active\":{},\"Inactive\":{}}"))
+                    .andExpect(status().isOk());
+
+            verify(ufcRankingsService, times(1)).syncRankings();
+        } finally {
+            if (originalBytes != null) {
+                java.nio.file.Files.write(rosterPath, originalBytes);
+            }
+        }
     }
 }

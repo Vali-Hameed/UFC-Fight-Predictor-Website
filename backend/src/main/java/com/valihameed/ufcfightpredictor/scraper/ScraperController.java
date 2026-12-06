@@ -31,6 +31,7 @@ public class ScraperController {
     private final userRepository userRepository;
     private final ResultProcessingService resultProcessingService;
     private final com.valihameed.ufcfightpredictor.fighters.FighterService fighterService;
+    private final com.valihameed.ufcfightpredictor.fighters.UfcRankingsService ufcRankingsService;
 
     private static final java.util.Set<String> GENERIC_EVENT_TOKENS = java.util.Set.of(
             "ufc", "fight", "night", "edition", "live", "road", "freedom", "event", "series", "contender"
@@ -380,6 +381,13 @@ public class ScraperController {
             }
             com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
             mapper.writerWithDefaultPrettyPrinter().writeValue(new java.io.File("data/fighters.json"), roster);
+            if (ufcRankingsService != null && ufcRankingsService.isEnabled()) {
+                try {
+                    ufcRankingsService.syncRankings();
+                } catch (Exception ignored) {
+                    // Never fail roster upsert if ufc.com is temporarily unreachable
+                }
+            }
             return ResponseEntity.ok().body("roster upserted");
         } catch (Exception e) {
             return ResponseEntity.status(500).body("Error saving roster: " + e.getMessage());
