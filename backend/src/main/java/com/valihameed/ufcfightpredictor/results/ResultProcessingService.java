@@ -34,24 +34,18 @@ public class ResultProcessingService {
         if (fight.getResultWinner() == null) {
             throw new IllegalArgumentException("Fight result not set");
         }
+        Event event = fight.getEventId() != null ? eventRepository.findById(fight.getEventId()).orElse(null) : null;
+        Season fightSeason = resolveSeasonSafely(event != null ? event.getEventDate() : null);
+
         List<UserPrediction> predictions = userPredictionRepository.findByFightId(fightId);
         for (UserPrediction up : predictions) {
-            // avoid double-processing
+            // avoid double-processing: roll back ALL leaderboards (All-Time, Event, Season)
             List<PredictionResult> existing = predictionResultRepository.findByUserPredictionId(up.getId());
             if (!existing.isEmpty()) {
-                PredictionResult old = existing.get(0);
-                
-                // Rollback leaderboard
-                leaderboardRepository.findByUserId(up.getUserId()).ifPresent(lb -> {
-                    lb.setTotalPredictions(Math.max(0, (lb.getTotalPredictions() != null ? lb.getTotalPredictions() : 0) - 1));
-                    if (old.getPointsAwarded() > 0) {
-                        lb.setTotalPoints(Math.max(0, (lb.getTotalPoints() != null ? lb.getTotalPoints() : 0) - old.getPointsAwarded()));
-                        lb.setCorrectPredictions(Math.max(0, (lb.getCorrectPredictions() != null ? lb.getCorrectPredictions() : 0) - 1));
-                    }
-                    leaderboardRepository.save(lb);
-                });
-                
-                predictionResultRepository.delete(old);
+                for (PredictionResult old : existing) {
+                    rollbackLeaderboardsForPrediction(fight, up, old, fightSeason);
+                    predictionResultRepository.delete(old);
+                }
             }
 
             boolean predictedMethodProvided = up.getPredictedMethod() != null && !up.getPredictedMethod().trim().isEmpty() && !up.getPredictedMethod().equalsIgnoreCase("Any Method");
@@ -150,25 +144,27 @@ public class ResultProcessingService {
 
                 // --- Update Season Leaderboard ---
                 try {
-                    Season season = rewardService.getOrCreateCurrentSeason();
-                    SeasonLeaderboard slb = seasonLeaderboardRepository
-                            .findBySeasonIdAndUserId(season.getId(), userId)
-                            .orElseGet(() -> SeasonLeaderboard.builder()
-                                    .seasonId(season.getId()).userId(userId)
-                                    .totalPoints(0).correctPredictions(0).totalPredictions(0)
-                                    .currentStreak(0).bestStreak(0)
-                                    .build());
-                    slb.setTotalPoints(slb.getTotalPoints() + points);
-                    slb.setTotalPredictions(slb.getTotalPredictions() + 1);
-                    if (points > 0) {
-                        slb.setCorrectPredictions(slb.getCorrectPredictions() + 1);
-                        slb.setCurrentStreak(slb.getCurrentStreak() + 1);
-                        slb.setBestStreak(Math.max(slb.getBestStreak(), slb.getCurrentStreak()));
-                    } else {
-                        slb.setCurrentStreak(0);
+                    Season season = fightSeason != null ? fightSeason : rewardService.getOrCreateCurrentSeason();
+                    if (season != null) {
+                        SeasonLeaderboard slb = seasonLeaderboardRepository
+                                .findBySeasonIdAndUserId(season.getId(), userId)
+                                .orElseGet(() -> SeasonLeaderboard.builder()
+                                        .seasonId(season.getId()).userId(userId)
+                                        .totalPoints(0).correctPredictions(0).totalPredictions(0)
+                                        .currentStreak(0).bestStreak(0)
+                                        .build());
+                        slb.setTotalPoints((slb.getTotalPoints() == null ? 0 : slb.getTotalPoints()) + points);
+                        slb.setTotalPredictions((slb.getTotalPredictions() == null ? 0 : slb.getTotalPredictions()) + 1);
+                        if (points > 0) {
+                            slb.setCorrectPredictions((slb.getCorrectPredictions() == null ? 0 : slb.getCorrectPredictions()) + 1);
+                            slb.setCurrentStreak((slb.getCurrentStreak() == null ? 0 : slb.getCurrentStreak()) + 1);
+                            slb.setBestStreak(Math.max(slb.getBestStreak() == null ? 0 : slb.getBestStreak(), slb.getCurrentStreak()));
+                        } else {
+                            slb.setCurrentStreak(0);
+                        }
+                        slb.setLastUpdated(OffsetDateTime.now());
+                        seasonLeaderboardRepository.save(slb);
                     }
-                    slb.setLastUpdated(OffsetDateTime.now());
-                    seasonLeaderboardRepository.save(slb);
                 } catch (Exception e) {
                     log.warn("Failed to update season leaderboard for user {}: {}", userId, e.getMessage());
                 }
@@ -231,20 +227,16 @@ public class ResultProcessingService {
 
     @Transactional
     public void rollbackEvent(Long eventId) {
+        Event event = eventId != null ? eventRepository.findById(eventId).orElse(null) : null;
+        Season eventSeason = resolveSeasonSafely(event != null ? event.getEventDate() : null);
+
         List<Fight> fights = fightRepository.findByEventIdOrderByFightOrderAsc(eventId);
         for (Fight fight : fights) {
             List<UserPrediction> ups = userPredictionRepository.findByFightId(fight.getId());
             for (UserPrediction up : ups) {
                 List<PredictionResult> prs = predictionResultRepository.findByUserPredictionId(up.getId());
                 for (PredictionResult pr : prs) {
-                    leaderboardRepository.findByUserId(up.getUserId()).ifPresent(lb -> {
-                        lb.setTotalPoints(Math.max(0, (lb.getTotalPoints() != null ? lb.getTotalPoints() : 0) - pr.getPointsAwarded()));
-                        lb.setTotalPredictions(Math.max(0, (lb.getTotalPredictions() != null ? lb.getTotalPredictions() : 0) - 1));
-                        if (pr.getPointsAwarded() > 0) {
-                            lb.setCorrectPredictions(Math.max(0, (lb.getCorrectPredictions() != null ? lb.getCorrectPredictions() : 0) - 1));
-                        }
-                        leaderboardRepository.save(lb);
-                    });
+                    rollbackLeaderboardsForPrediction(fight, up, pr, eventSeason);
                     predictionResultRepository.delete(pr);
                 }
             }
@@ -254,6 +246,74 @@ public class ResultProcessingService {
             fight.setLiveStatus(null);
             fightRepository.save(fight);
         }
+    }
+
+    private Season resolveSeasonSafely(OffsetDateTime eventDate) {
+        try {
+            return eventDate != null
+                    ? rewardService.getOrCreateSeasonForDate(eventDate)
+                    : rewardService.getOrCreateCurrentSeason();
+        } catch (Exception e) {
+            log.warn("Could not resolve season for date {}: {}", eventDate, e.getMessage());
+            return null;
+        }
+    }
+
+    private void rollbackLeaderboardsForPrediction(Fight fight, UserPrediction up, PredictionResult old, Season season) {
+        int oldPoints = old.getPointsAwarded() != null ? old.getPointsAwarded() : 0;
+        boolean oldSkippedCancelled = !Boolean.TRUE.equals(old.getIsWinnerCorrect())
+                && oldPoints == 0
+                && isCancelledOrNoContest(fight.getResultWinner())
+                && !isCancelledOrNoContest(up.getPredictedWinner());
+        if (oldSkippedCancelled) {
+            return;
+        }
+
+        Long userId = up.getUserId();
+
+        // 1. Rollback All-Time Leaderboard
+        leaderboardRepository.findByUserId(userId).ifPresent(lb -> {
+            lb.setTotalPredictions(Math.max(0, (lb.getTotalPredictions() != null ? lb.getTotalPredictions() : 0) - 1));
+            if (oldPoints > 0) {
+                lb.setTotalPoints(Math.max(0, (lb.getTotalPoints() != null ? lb.getTotalPoints() : 0) - oldPoints));
+                lb.setCorrectPredictions(Math.max(0, (lb.getCorrectPredictions() != null ? lb.getCorrectPredictions() : 0) - 1));
+            }
+            lb.setLastUpdated(OffsetDateTime.now());
+            leaderboardRepository.save(lb);
+        });
+
+        // 2. Rollback Event Leaderboard
+        if (fight.getEventId() != null) {
+            eventLeaderboardRepository.findByEventIdAndUserId(fight.getEventId(), userId).ifPresent(elb -> {
+                elb.setTotalPredictions(Math.max(0, (elb.getTotalPredictions() != null ? elb.getTotalPredictions() : 0) - 1));
+                if (oldPoints > 0) {
+                    elb.setTotalPoints(Math.max(0, (elb.getTotalPoints() != null ? elb.getTotalPoints() : 0) - oldPoints));
+                    elb.setCorrectPredictions(Math.max(0, (elb.getCorrectPredictions() != null ? elb.getCorrectPredictions() : 0) - 1));
+                }
+                elb.setLastUpdated(OffsetDateTime.now());
+                eventLeaderboardRepository.save(elb);
+            });
+        }
+
+        // 3. Rollback Season Leaderboard
+        if (season != null) {
+            seasonLeaderboardRepository.findBySeasonIdAndUserId(season.getId(), userId).ifPresent(slb -> {
+                slb.setTotalPredictions(Math.max(0, (slb.getTotalPredictions() != null ? slb.getTotalPredictions() : 0) - 1));
+                if (oldPoints > 0) {
+                    slb.setTotalPoints(Math.max(0, (slb.getTotalPoints() != null ? slb.getTotalPoints() : 0) - oldPoints));
+                    slb.setCorrectPredictions(Math.max(0, (slb.getCorrectPredictions() != null ? slb.getCorrectPredictions() : 0) - 1));
+                }
+                slb.setLastUpdated(OffsetDateTime.now());
+                seasonLeaderboardRepository.save(slb);
+            });
+        }
+    }
+
+    public static boolean isCancelledOrNoContest(String label) {
+        if (label == null) return false;
+        return "Canceled".equalsIgnoreCase(label)
+                || "No Contest".equalsIgnoreCase(label)
+                || "Canceled/No Contest".equalsIgnoreCase(label);
     }
 
     public static boolean isMethodMatch(String predictedMethod, String resultMethod) {

@@ -720,6 +720,20 @@ export async function triggerSyncUfcRankings(token: string): Promise<RankingsSyn
   return apiFetch<RankingsSyncResultDto>("/api/v1/admin/api-sports/sync-rankings", { method: "POST" }, token);
 }
 
+export type RecalculateLeaderboardsResultDto = {
+  allTimeUsers: number;
+  eventRows: number;
+  seasonRows: number;
+};
+
+export async function triggerRecalculateLeaderboards(token: string): Promise<RecalculateLeaderboardsResultDto> {
+  return apiFetch<RecalculateLeaderboardsResultDto>(
+    "/api/v1/admin/rewards/recalculate-leaderboards",
+    { method: "POST" },
+    token
+  );
+}
+
 export type AdminRoleDto = {
   id: number | null;
   name: string | null;

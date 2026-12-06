@@ -27,6 +27,7 @@ const mockFetchApiSportsStatus = jest.fn();
 const mockTriggerApiSportsEnrich = jest.fn();
 const mockTriggerSyncAllFighters = jest.fn();
 const mockTriggerSyncUfcRankings = jest.fn();
+const mockTriggerRecalculateLeaderboards = jest.fn();
 const mockWarnUser = jest.fn();
 const mockBanUser = jest.fn();
 const mockUnbanUser = jest.fn();
@@ -39,6 +40,7 @@ jest.mock("@/lib/api", () => ({
   triggerApiSportsEnrich: (...args: unknown[]) => mockTriggerApiSportsEnrich(...args),
   triggerSyncAllFighters: (...args: unknown[]) => mockTriggerSyncAllFighters(...args),
   triggerSyncUfcRankings: (...args: unknown[]) => mockTriggerSyncUfcRankings(...args),
+  triggerRecalculateLeaderboards: (...args: unknown[]) => mockTriggerRecalculateLeaderboards(...args),
   warnUser: (...args: unknown[]) => mockWarnUser(...args),
   banUser: (...args: unknown[]) => mockBanUser(...args),
   unbanUser: (...args: unknown[]) => mockUnbanUser(...args),
@@ -493,6 +495,34 @@ describe("AdminPage", () => {
       expect(mockTriggerSyncUfcRankings).toHaveBeenCalledWith("admin-token");
       expect(toast.success).toHaveBeenCalledWith(
         expect.stringContaining("Synced 11 champions")
+      );
+    });
+  });
+
+  it("recalculates all-time, season, and event leaderboards", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([]); // logs
+    mockTriggerRecalculateLeaderboards.mockResolvedValueOnce({
+      allTimeUsers: 25,
+      seasonRows: 30,
+      eventRows: 120,
+    });
+
+    const user = userEvent.setup();
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    const btn = await screen.findByRole("button", { name: "Recalculate Leaderboards" });
+    await user.click(btn);
+
+    await waitFor(() => {
+      expect(mockTriggerRecalculateLeaderboards).toHaveBeenCalledWith("admin-token");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("25 all-time users")
       );
     });
   });

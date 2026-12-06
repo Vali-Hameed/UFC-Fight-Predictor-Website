@@ -309,5 +309,95 @@ public class ResultProcessingServiceTest {
         assertThat(ResultProcessingService.isMethodMatch("KO/TKO", "Decision - Unanimous")).isFalse();
         assertThat(ResultProcessingService.isMethodMatch("Decision", "Submission")).isFalse();
     }
+
+    @Test
+    void processFightResult_ReprocessingRollsBackAllTimeEventAndSeasonLeaderboards() {
+        Long fightId = 50L;
+        Long eventId = 500L;
+        Long userId = 100L;
+        Season season = Season.builder().id(26L).name("SS26").active(true).build();
+        Event event = Event.builder().id(eventId).name("UFC 310")
+                .eventDate(java.time.OffsetDateTime.parse("2026-06-01T22:00:00Z")).build();
+
+        Fight fight = Fight.builder()
+                .id(fightId).eventId(eventId)
+                .fighter1Name("Alex Pereira").fighter2Name("Jiri Prochazka")
+                .status("COMPLETED").resultWinner("Alex Pereira").resultMethod("KO/TKO").resultRound(2)
+                .build();
+
+        UserPrediction prediction = UserPrediction.builder()
+                .id(10L).userId(userId).fightId(fightId)
+                .predictedWinner("Alex Pereira").predictedMethod("KO/TKO").predictedRound(2)
+                .optOutResultNotification(true)
+                .build();
+
+        // Previously processed with partial method=null (awarded 10 pts)
+        PredictionResult oldResult = PredictionResult.builder()
+                .id(99L).userPredictionId(10L).isWinnerCorrect(true).pointsAwarded(10).build();
+
+        Leaderboard lb = Leaderboard.builder()
+                .userId(userId).totalPoints(10).correctPredictions(1).totalPredictions(1).currentStreak(1).bestStreak(1).build();
+        EventLeaderboard elb = EventLeaderboard.builder()
+                .eventId(eventId).userId(userId).totalPoints(10).correctPredictions(1).totalPredictions(1).build();
+        SeasonLeaderboard slb = SeasonLeaderboard.builder()
+                .seasonId(26L).userId(userId).totalPoints(10).correctPredictions(1).totalPredictions(1).currentStreak(1).bestStreak(1).build();
+
+        given(fightRepository.findById(fightId)).willReturn(Optional.of(fight));
+        given(eventRepository.findById(eventId)).willReturn(Optional.of(event));
+        given(rewardService.getOrCreateSeasonForDate(event.getEventDate())).willReturn(season);
+        given(userPredictionRepository.findByFightId(fightId)).willReturn(List.of(prediction));
+        given(predictionResultRepository.findByUserPredictionId(10L)).willReturn(List.of(oldResult));
+        given(leaderboardRepository.findByUserId(userId)).willReturn(Optional.of(lb));
+        given(eventLeaderboardRepository.findByEventIdAndUserId(eventId, userId)).willReturn(Optional.of(elb));
+        given(seasonLeaderboardRepository.findBySeasonIdAndUserId(26L, userId)).willReturn(Optional.of(slb));
+        given(fightRepository.findByEventIdOrderByFightOrderAsc(eventId)).willReturn(List.of(fight));
+
+        underTest.processFightResult(fightId);
+
+        // Old 10 pts rolled back, new 31 pts applied -> all three leaderboards strictly equal 31 pts (NOT 41!)
+        assertThat(lb.getTotalPoints()).isEqualTo(31);
+        assertThat(lb.getTotalPredictions()).isEqualTo(1);
+        assertThat(lb.getCorrectPredictions()).isEqualTo(1);
+
+        assertThat(elb.getTotalPoints()).isEqualTo(31);
+        assertThat(elb.getTotalPredictions()).isEqualTo(1);
+        assertThat(elb.getCorrectPredictions()).isEqualTo(1);
+
+        assertThat(slb.getTotalPoints()).isEqualTo(31);
+        assertThat(slb.getTotalPredictions()).isEqualTo(1);
+        assertThat(slb.getCorrectPredictions()).isEqualTo(1);
+    }
+
+    @Test
+    void rollbackEvent_RollsBackAllTimeEventAndSeasonLeaderboards() {
+        Long eventId = 600L;
+        Long userId = 100L;
+        Season season = Season.builder().id(26L).name("SS26").active(true).build();
+        Event event = Event.builder().id(eventId).name("UFC 311")
+                .eventDate(java.time.OffsetDateTime.parse("2026-07-01T22:00:00Z")).build();
+        Fight fight = Fight.builder().id(60L).eventId(eventId).status("COMPLETED").resultWinner("Alex Pereira").build();
+        UserPrediction up = UserPrediction.builder().id(61L).userId(userId).fightId(60L).predictedWinner("Alex Pereira").build();
+        PredictionResult pr = PredictionResult.builder().id(62L).userPredictionId(61L).isWinnerCorrect(true).pointsAwarded(14).build();
+
+        Leaderboard lb = Leaderboard.builder().userId(userId).totalPoints(50).correctPredictions(4).totalPredictions(5).build();
+        EventLeaderboard elb = EventLeaderboard.builder().eventId(eventId).userId(userId).totalPoints(14).correctPredictions(1).totalPredictions(1).build();
+        SeasonLeaderboard slb = SeasonLeaderboard.builder().seasonId(26L).userId(userId).totalPoints(30).correctPredictions(2).totalPredictions(3).build();
+
+        given(eventRepository.findById(eventId)).willReturn(Optional.of(event));
+        given(rewardService.getOrCreateSeasonForDate(event.getEventDate())).willReturn(season);
+        given(fightRepository.findByEventIdOrderByFightOrderAsc(eventId)).willReturn(List.of(fight));
+        given(userPredictionRepository.findByFightId(60L)).willReturn(List.of(up));
+        given(predictionResultRepository.findByUserPredictionId(61L)).willReturn(List.of(pr));
+        given(leaderboardRepository.findByUserId(userId)).willReturn(Optional.of(lb));
+        given(eventLeaderboardRepository.findByEventIdAndUserId(eventId, userId)).willReturn(Optional.of(elb));
+        given(seasonLeaderboardRepository.findBySeasonIdAndUserId(26L, userId)).willReturn(Optional.of(slb));
+
+        underTest.rollbackEvent(eventId);
+
+        assertThat(lb.getTotalPoints()).isEqualTo(36);
+        assertThat(elb.getTotalPoints()).isEqualTo(0);
+        assertThat(slb.getTotalPoints()).isEqualTo(16);
+        assertThat(lb.getTotalPoints()).isGreaterThanOrEqualTo(slb.getTotalPoints());
+    }
 }
 

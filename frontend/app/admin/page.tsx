@@ -14,6 +14,7 @@ import {
   triggerApiSportsEnrich,
   triggerSyncAllFighters,
   triggerSyncUfcRankings,
+  triggerRecalculateLeaderboards,
   warnUser,
   banUser,
   unbanUser,
@@ -38,6 +39,7 @@ export default function AdminPage() {
   const [enrichingApiSports, setEnrichingApiSports] = useState(false);
   const [syncingFighters, setSyncingFighters] = useState(false);
   const [syncingRankings, setSyncingRankings] = useState(false);
+  const [recalculatingLeaderboards, setRecalculatingLeaderboards] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({});
   const [selectedLogs, setSelectedLogs] = useState<Set<number>>(new Set());
 
@@ -149,6 +151,21 @@ export default function AdminPage() {
       toast.error(error?.message || "Failed to sync UFC rankings.");
     } finally {
       setSyncingRankings(false);
+    }
+  };
+
+  const handleRecalculateLeaderboards = async () => {
+    if (!token) return;
+    setRecalculatingLeaderboards(true);
+    try {
+      const res = await triggerRecalculateLeaderboards(token);
+      toast.success(
+        `Recalculated leaderboards: ${res.allTimeUsers} all-time users, ${res.seasonRows} season rows, ${res.eventRows} event rows.`
+      );
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to recalculate leaderboards.");
+    } finally {
+      setRecalculatingLeaderboards(false);
     }
   };
 
@@ -402,6 +419,14 @@ export default function AdminPage() {
             <form onSubmit={triggerScraper}>
               <button className="rounded-2xl bg-accent px-4 py-3 text-sm font-semibold text-white">Trigger Scraper</button>
             </form>
+            <button
+              type="button"
+              onClick={handleRecalculateLeaderboards}
+              disabled={recalculatingLeaderboards}
+              className="rounded-2xl border border-gold/40 bg-gold/15 px-4 py-3 text-sm font-semibold text-gold transition hover:bg-gold/25 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {recalculatingLeaderboards ? "Recalculating..." : "Recalculate Leaderboards"}
+            </button>
             {logs.length > 0 && (
               <div className="flex gap-2 ml-auto">
                 <button

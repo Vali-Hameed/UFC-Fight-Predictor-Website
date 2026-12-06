@@ -11,15 +11,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
-import java.util.List;
+import java.time.ZoneOffset;
+import java.util.*;
 
 @Service
 @AllArgsConstructor
 public class RewardService {
     private static final Logger log = LoggerFactory.getLogger(RewardService.class);
 
+    private final LeaderboardRepository leaderboardRepository;
     private final EventLeaderboardRepository eventLeaderboardRepository;
     private final SeasonLeaderboardRepository seasonLeaderboardRepository;
+    private final PredictionResultRepository predictionResultRepository;
+    private final UserPredictionRepository userPredictionRepository;
+    private final FightRepository fightRepository;
     private final UserBadgeRepository userBadgeRepository;
     private final SeasonRepository seasonRepository;
     private final EventRepository eventRepository;
@@ -288,59 +293,225 @@ public class RewardService {
      * Seasons run Jan 1 – Dec 31 of each year. Name format: SS{YY}
      */
     public Season getOrCreateCurrentSeason() {
-        OffsetDateTime now = OffsetDateTime.now();
-        int year = now.getYear();
+        return getOrCreateSeasonForDate(OffsetDateTime.now(ZoneOffset.UTC));
+    }
+
+    /**
+     * Find or create the season for a given event date (Jan 1 – Dec 31).
+     * Only marks the season active if it matches the current calendar year and no other season is active.
+     */
+    public Season getOrCreateSeasonForDate(OffsetDateTime date) {
+        OffsetDateTime effectiveDate = date != null ? date : OffsetDateTime.now(ZoneOffset.UTC);
+        int year = effectiveDate.getYear();
         String seasonName = "SS" + (year % 100);
+        int currentYear = OffsetDateTime.now(ZoneOffset.UTC).getYear();
 
         return seasonRepository.findByName(seasonName).orElseGet(() -> {
+            boolean shouldBeActive = (year == currentYear) && seasonRepository.findByActiveTrue().isEmpty();
             Season season = Season.builder()
                     .name(seasonName)
                     .startDate(OffsetDateTime.parse(year + "-01-01T00:00:00Z"))
                     .endDate(OffsetDateTime.parse(year + "-12-31T23:59:59Z"))
-                    .active(true)
+                    .active(shouldBeActive)
                     .build();
             return seasonRepository.save(season);
         });
     }
 
     /**
-     * Backfill all event and season leaderboards based on existing prediction results,
+     * Recalculate All-Time, Season, and Event leaderboards from prediction_results (single source of truth).
+     * Guarantees All-Time points == sum of all seasons' points (never less than any single season),
+     * excludes canceled/no-contest non-matching picks, deduplicates prediction results, and computes exact streaks.
+     */
+    @Transactional
+    public Map<String, Integer> recalculateAllLeaderboards() {
+        log.info("Starting full recalculation of All-Time, Season, and Event leaderboards...");
+
+        // 1. Load source-of-truth records
+        List<PredictionResult> allResults = predictionResultRepository.findAll();
+        Map<Long, UserPrediction> predictionMap = new HashMap<>();
+        for (UserPrediction up : userPredictionRepository.findAll()) {
+            predictionMap.put(up.getId(), up);
+        }
+        Map<Long, Fight> fightMap = new HashMap<>();
+        for (Fight f : fightRepository.findAll()) {
+            fightMap.put(f.getId(), f);
+        }
+        Map<Long, Event> eventMap = new HashMap<>();
+        for (Event e : eventRepository.findAll()) {
+            eventMap.put(e.getId(), e);
+        }
+
+        // Deduplicate by userPredictionId (keep latest PredictionResult id if any duplicates exist)
+        Map<Long, PredictionResult> dedupedByPrediction = new LinkedHashMap<>();
+        for (PredictionResult pr : allResults) {
+            if (pr.getUserPredictionId() == null) continue;
+            PredictionResult existing = dedupedByPrediction.get(pr.getUserPredictionId());
+            if (existing == null || (pr.getId() != null && (existing.getId() == null || pr.getId() > existing.getId()))) {
+                dedupedByPrediction.put(pr.getUserPredictionId(), pr);
+            }
+        }
+
+        // Sort chronologically so currentStreak and bestStreak are exact
+        record ScoredEntry(
+                PredictionResult pr,
+                UserPrediction up,
+                Fight fight,
+                Event event,
+                OffsetDateTime sortDate) {}
+
+        List<ScoredEntry> entries = new ArrayList<>();
+        for (PredictionResult pr : dedupedByPrediction.values()) {
+            UserPrediction up = predictionMap.get(pr.getUserPredictionId());
+            if (up == null || up.getUserId() == null) continue;
+            Fight fight = up.getFightId() != null ? fightMap.get(up.getFightId()) : null;
+            if (fight == null) continue;
+            Event event = fight.getEventId() != null ? eventMap.get(fight.getEventId()) : null;
+
+            int points = pr.getPointsAwarded() != null ? pr.getPointsAwarded() : 0;
+            boolean isFightCancelledOrNC = isCancelledOrNoContest(fight.getResultWinner())
+                    || ("CANCELED".equalsIgnoreCase(fight.getStatus()) && points == 0);
+            boolean userPredictedCancelledOrNC = isCancelledOrNoContest(up.getPredictedWinner());
+            if (!Boolean.TRUE.equals(pr.getIsWinnerCorrect()) && isFightCancelledOrNC && !userPredictedCancelledOrNC) {
+                continue;
+            }
+
+            OffsetDateTime sortDate = event != null && event.getEventDate() != null
+                    ? event.getEventDate()
+                    : (up.getSubmittedAt() != null ? up.getSubmittedAt() : OffsetDateTime.MIN);
+            entries.add(new ScoredEntry(pr, up, fight, event, sortDate));
+        }
+
+        entries.sort(Comparator
+                .comparing(ScoredEntry::sortDate)
+                .thenComparing(e -> e.fight().getFightOrder() != null ? e.fight().getFightOrder() : Integer.MAX_VALUE)
+                .thenComparing(e -> e.pr().getId() != null ? e.pr().getId() : 0L));
+
+        OffsetDateTime now = OffsetDateTime.now();
+        Map<Long, Leaderboard> allTimeByUser = new LinkedHashMap<>();
+        Map<String, EventLeaderboard> eventLbMap = new LinkedHashMap<>();
+        Map<String, SeasonLeaderboard> seasonLbMap = new LinkedHashMap<>();
+        Map<Integer, Season> seasonCacheByYear = new HashMap<>();
+
+        for (ScoredEntry entry : entries) {
+            Long userId = entry.up().getUserId();
+            int points = entry.pr().getPointsAwarded() != null ? entry.pr().getPointsAwarded() : 0;
+            boolean correct = points > 0;
+
+            // All-Time Leaderboard
+            Leaderboard lb = allTimeByUser.computeIfAbsent(userId, uid -> Leaderboard.builder()
+                    .userId(uid)
+                    .totalPoints(0)
+                    .correctPredictions(0)
+                    .totalPredictions(0)
+                    .currentStreak(0)
+                    .bestStreak(0)
+                    .lastUpdated(now)
+                    .build());
+            lb.setTotalPoints(lb.getTotalPoints() + points);
+            lb.setTotalPredictions(lb.getTotalPredictions() + 1);
+            if (correct) {
+                lb.setCorrectPredictions(lb.getCorrectPredictions() + 1);
+                lb.setCurrentStreak(lb.getCurrentStreak() + 1);
+                lb.setBestStreak(Math.max(lb.getBestStreak(), lb.getCurrentStreak()));
+            } else {
+                lb.setCurrentStreak(0);
+            }
+
+            // Event Leaderboard
+            if (entry.fight().getEventId() != null) {
+                Long eventId = entry.fight().getEventId();
+                String evKey = eventId + ":" + userId;
+                EventLeaderboard elb = eventLbMap.computeIfAbsent(evKey, k -> EventLeaderboard.builder()
+                        .eventId(eventId)
+                        .userId(userId)
+                        .totalPoints(0)
+                        .correctPredictions(0)
+                        .totalPredictions(0)
+                        .lastUpdated(now)
+                        .build());
+                elb.setTotalPoints(elb.getTotalPoints() + points);
+                elb.setTotalPredictions(elb.getTotalPredictions() + 1);
+                if (correct) {
+                    elb.setCorrectPredictions(elb.getCorrectPredictions() + 1);
+                }
+            }
+
+            // Season Leaderboard (bucketed by event's actual year/season)
+            OffsetDateTime seasonDate = entry.event() != null && entry.event().getEventDate() != null
+                    ? entry.event().getEventDate()
+                    : (entry.up().getSubmittedAt() != null ? entry.up().getSubmittedAt() : now);
+            int year = seasonDate.getYear();
+            Season season = seasonCacheByYear.computeIfAbsent(year, y -> getOrCreateSeasonForDate(seasonDate));
+            if (season != null) {
+                String sKey = season.getId() + ":" + userId;
+                SeasonLeaderboard slb = seasonLbMap.computeIfAbsent(sKey, k -> SeasonLeaderboard.builder()
+                        .seasonId(season.getId())
+                        .userId(userId)
+                        .totalPoints(0)
+                        .correctPredictions(0)
+                        .totalPredictions(0)
+                        .currentStreak(0)
+                        .bestStreak(0)
+                        .lastUpdated(now)
+                        .build());
+                slb.setTotalPoints(slb.getTotalPoints() + points);
+                slb.setTotalPredictions(slb.getTotalPredictions() + 1);
+                if (correct) {
+                    slb.setCorrectPredictions(slb.getCorrectPredictions() + 1);
+                    slb.setCurrentStreak(slb.getCurrentStreak() + 1);
+                    slb.setBestStreak(Math.max(slb.getBestStreak(), slb.getCurrentStreak()));
+                } else {
+                    slb.setCurrentStreak(0);
+                }
+            }
+        }
+
+        // 2. Replace all three summary tables cleanly in one transaction
+        eventLeaderboardRepository.deleteAllInBatch();
+        seasonLeaderboardRepository.deleteAllInBatch();
+        leaderboardRepository.deleteAllInBatch();
+        if (entityManager != null) {
+            entityManager.flush();
+        }
+
+        if (!allTimeByUser.isEmpty()) {
+            leaderboardRepository.saveAll(allTimeByUser.values());
+        }
+        if (!eventLbMap.isEmpty()) {
+            eventLeaderboardRepository.saveAll(eventLbMap.values());
+        }
+        if (!seasonLbMap.isEmpty()) {
+            seasonLeaderboardRepository.saveAll(seasonLbMap.values());
+        }
+
+        log.info("Recalculated leaderboards: allTimeUsers={}, eventRows={}, seasonRows={}",
+                allTimeByUser.size(), eventLbMap.size(), seasonLbMap.size());
+
+        return Map.of(
+                "allTimeUsers", allTimeByUser.size(),
+                "eventRows", eventLbMap.size(),
+                "seasonRows", seasonLbMap.size()
+        );
+    }
+
+    /**
+     * Backfill all all-time, event, and season leaderboards based on existing prediction results,
      * and distribute rewards for all past events.
      */
     @Transactional
     public void backfillAllRewards() {
         log.info("Starting backfill of leaderboards and rewards...");
+        recalculateAllLeaderboards();
 
-        // 1. Clear existing
-        entityManager.createNativeQuery("TRUNCATE TABLE event_leaderboard, season_leaderboard RESTART IDENTITY CASCADE").executeUpdate();
-        log.info("Cleared existing event and season leaderboards.");
-
-        // 2. Populate Event Leaderboards
-        String eventSql = "INSERT INTO event_leaderboard (event_id, user_id, total_points, correct_predictions, total_predictions, last_updated) " +
-            "SELECT f.event_id, up.user_id, SUM(pr.points_awarded), SUM(CASE WHEN pr.points_awarded > 0 THEN 1 ELSE 0 END), COUNT(up.id), NOW() " +
-            "FROM prediction_results pr " +
-            "JOIN user_predictions up ON pr.user_prediction_id = up.id " +
-            "JOIN fights f ON up.fight_id = f.id " +
-            "WHERE f.event_id IS NOT NULL " +
-            "GROUP BY f.event_id, up.user_id";
-        int eventRows = entityManager.createNativeQuery(eventSql).executeUpdate();
-        log.info("Inserted {} rows into event_leaderboard.", eventRows);
-
-        // 3. Populate Season Leaderboards
-        Season season = getOrCreateCurrentSeason();
-        String seasonSql = "INSERT INTO season_leaderboard (season_id, user_id, total_points, correct_predictions, total_predictions, current_streak, best_streak) " +
-            "SELECT :seasonId, user_id, SUM(total_points), SUM(correct_predictions), SUM(total_predictions), 0, 0 " +
-            "FROM event_leaderboard " +
-            "GROUP BY user_id";
-        int seasonRows = entityManager.createNativeQuery(seasonSql)
-            .setParameter("seasonId", season.getId())
-            .executeUpdate();
-        log.info("Inserted {} rows into season_leaderboard for season {}.", seasonRows, season.getName());
-
-        // 4. Distribute Rewards for all events
-        List<?> eventIds = entityManager.createNativeQuery("SELECT DISTINCT event_id FROM event_leaderboard").getResultList();
-        for (Object idObj : eventIds) {
-            Long eventId = ((Number) idObj).longValue();
+        // Distribute rewards for all events present in event_leaderboard
+        Set<Long> eventIds = new LinkedHashSet<>();
+        for (EventLeaderboard elb : eventLeaderboardRepository.findAll()) {
+            if (elb.getEventId() != null) {
+                eventIds.add(elb.getEventId());
+            }
+        }
+        for (Long eventId : eventIds) {
             try {
                 distributeEventRewards(eventId);
             } catch (Exception e) {
@@ -348,5 +519,12 @@ public class RewardService {
             }
         }
         log.info("Finished distributing past event rewards.");
+    }
+
+    private static boolean isCancelledOrNoContest(String label) {
+        if (label == null) return false;
+        return "Canceled".equalsIgnoreCase(label)
+                || "No Contest".equalsIgnoreCase(label)
+                || "Canceled/No Contest".equalsIgnoreCase(label);
     }
 }

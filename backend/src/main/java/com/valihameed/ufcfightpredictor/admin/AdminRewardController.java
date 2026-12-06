@@ -36,6 +36,16 @@ public class AdminRewardController {
     }
 
     /**
+     * Recalculate All-Time, Season, and Event leaderboards from prediction_results
+     * so all totals, win rates, and streaks are strictly consistent.
+     */
+    @PostMapping("/recalculate-leaderboards")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<Map<String, Integer>> recalculateLeaderboards() {
+        return ResponseEntity.ok(rewardService.recalculateAllLeaderboards());
+    }
+
+    /**
      * Backfill all event and season leaderboards based on existing prediction results,
      * and distribute rewards for all past events.
      */
