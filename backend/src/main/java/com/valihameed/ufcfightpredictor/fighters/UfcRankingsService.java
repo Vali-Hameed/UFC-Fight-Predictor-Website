@@ -23,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Service
@@ -33,6 +35,7 @@ public class UfcRankingsService {
     private static final int MIN_VALID_CHAMPIONS = 5;
     private static final int MIN_VALID_RANKED = 30;
     private static final int MAX_ATHLETE_PHOTO_FETCHES_PER_SYNC = 30;
+    private static final long BACKFILL_REQUEST_DELAY_MS = 120L;
 
     private final FighterRepository fighterRepository;
     private final FighterService fighterService;
@@ -40,6 +43,12 @@ public class UfcRankingsService {
     private final EventRepository eventRepository;
     private final boolean enabled;
     private final String rankingsUrl;
+
+    private final AtomicBoolean photoBackfillRunning = new AtomicBoolean(false);
+    private final AtomicInteger photoBackfillTotal = new AtomicInteger(0);
+    private final AtomicInteger photoBackfillChecked = new AtomicInteger(0);
+    private final AtomicInteger photoBackfillUpdated = new AtomicInteger(0);
+    private volatile String photoBackfillLastError = null;
 
     @Autowired
     public UfcRankingsService(
@@ -74,6 +83,19 @@ public class UfcRankingsService {
         private int interimChampionsSynced;
         private int rankedFightersSynced;
         private int p4pSynced;
+        private String lastError;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PhotoBackfillStatusDto {
+        private boolean started;
+        private boolean running;
+        private int totalMissing;
+        private int checked;
+        private int updated;
         private String lastError;
     }
 
@@ -632,10 +654,138 @@ public class UfcRankingsService {
         return null;
     }
 
+    /**
+     * Launches a non-blocking background backfill fetching official ufc.com/athlete/{slug} headshots
+     * (0 API-Sports quota) for EVERY fighter in Postgres missing a photoUrl (Champions/Ranked -> Active -> Inactive).
+     */
+    public PhotoBackfillStatusDto startBackfillAllMissingPhotosFromUfcCom() {
+        if (!photoBackfillRunning.compareAndSet(false, true)) {
+            return PhotoBackfillStatusDto.builder()
+                    .started(false)
+                    .running(true)
+                    .totalMissing(photoBackfillTotal.get())
+                    .checked(photoBackfillChecked.get())
+                    .updated(photoBackfillUpdated.get())
+                    .lastError(photoBackfillLastError)
+                    .build();
+        }
+
+        List<Fighter> missing = findFightersMissingPhotoPrioritized();
+        photoBackfillTotal.set(missing.size());
+        photoBackfillChecked.set(0);
+        photoBackfillUpdated.set(0);
+        photoBackfillLastError = null;
+
+        if (missing.isEmpty()) {
+            photoBackfillRunning.set(false);
+            return PhotoBackfillStatusDto.builder()
+                    .started(false)
+                    .running(false)
+                    .totalMissing(0)
+                    .checked(0)
+                    .updated(0)
+                    .build();
+        }
+
+        Thread worker = new Thread(() -> {
+            try {
+                runMissingPhotoBackfill(missing, BACKFILL_REQUEST_DELAY_MS);
+            } catch (Exception e) {
+                photoBackfillLastError = e.getMessage();
+                log.warn("Background ufc.com photo backfill failed: {}", e.getMessage());
+            } finally {
+                photoBackfillRunning.set(false);
+            }
+        }, "ufc-photo-backfill");
+        worker.setDaemon(true);
+        worker.start();
+
+        return PhotoBackfillStatusDto.builder()
+                .started(true)
+                .running(true)
+                .totalMissing(missing.size())
+                .checked(0)
+                .updated(0)
+                .build();
+    }
+
+    List<Fighter> findFightersMissingPhotoPrioritized() {
+        List<Fighter> missing = new ArrayList<>();
+        for (Fighter f : fighterRepository.findAll()) {
+            if (f.getPhotoUrl() == null || f.getPhotoUrl().isBlank()) {
+                missing.add(f);
+            }
+        }
+        missing.sort((a, b) -> {
+            int pa = photoPriority(a);
+            int pb = photoPriority(b);
+            if (pa != pb) return Integer.compare(pa, pb);
+            String na = a.getName() != null ? a.getName() : "";
+            String nb = b.getName() != null ? b.getName() : "";
+            return na.compareToIgnoreCase(nb);
+        });
+        return missing;
+    }
+
+    private static int photoPriority(Fighter f) {
+        if (Boolean.TRUE.equals(f.getIsChampion()) || Boolean.TRUE.equals(f.getIsInterimChampion())) return 0;
+        if (f.getDivisionRank() != null) return 1;
+        if (Boolean.TRUE.equals(f.getActive())) return 2;
+        return 3;
+    }
+
+    int runMissingPhotoBackfill(List<Fighter> missingFighters, long delayMs) {
+        List<Fighter> batch = new ArrayList<>();
+        int totalUpdated = 0;
+
+        for (Fighter fighter : missingFighters) {
+            String slug = fighter.getSlug() != null && !fighter.getSlug().isBlank()
+                    ? fighter.getSlug()
+                    : FighterService.toSlug(fighter.getName());
+            String photoUrl = fetchAthleteHeadshotSafely(fighter.getName(), "/athlete/" + slug);
+            photoBackfillChecked.incrementAndGet();
+
+            if (photoUrl != null) {
+                fighter.setPhotoUrl(photoUrl);
+                fighter.setUpdatedAt(OffsetDateTime.now());
+                batch.add(fighter);
+                totalUpdated++;
+                photoBackfillUpdated.incrementAndGet();
+            }
+
+            if (batch.size() >= 20) {
+                fighterRepository.saveAll(batch);
+                batch.clear();
+            }
+
+            if (delayMs > 0) {
+                try {
+                    Thread.sleep(delayMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+
+        if (!batch.isEmpty()) {
+            fighterRepository.saveAll(batch);
+        }
+        if (totalUpdated > 0 && fighterService != null) {
+            int fightsBackfilled = fighterService.backfillAllFightPhotos();
+            log.info("ufc.com photo backfill complete: checked={}, photosFound={}, fightsBackfilled={}",
+                    photoBackfillChecked.get(), totalUpdated, fightsBackfilled);
+        } else {
+            log.info("ufc.com photo backfill complete: checked={}, photosFound={}",
+                    photoBackfillChecked.get(), totalUpdated);
+        }
+        return totalUpdated;
+    }
+
     private static String extractImageUrl(Element img) {
         if (img == null) return null;
         String src = img.attr("src").trim();
-        if (src.isBlank()) return null;
+        if (src.isBlank() || src.toLowerCase(Locale.ROOT).contains("no-profile-image")) return null;
         if (src.startsWith("//")) return "https:" + src;
         if (src.startsWith("/")) return UFC_BASE_URL + src;
         return (src.startsWith("http://") || src.startsWith("https://")) ? src : null;

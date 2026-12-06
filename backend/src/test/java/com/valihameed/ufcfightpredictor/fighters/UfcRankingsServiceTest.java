@@ -369,5 +369,40 @@ class UfcRankingsServiceTest {
         String jiriHeadshot = UfcRankingsService.extractAthleteHeadshotFromDoc(
                 org.jsoup.Jsoup.parse(jiriAthleteHtml), "Jiří Procházka");
         assertEquals("https://ufc.com/images/styles/event_results_athlete_headshot/s3/PROCHAZKA_JIRI_11-21.png", jiriHeadshot);
+
+        // Generic ufc.com placeholder silhouette must be rejected
+        String placeholderHtml = "<html><body><img class='hero-profile__image' src='/themes/custom/ufc/assets/img/no-profile-image.png' /></body></html>";
+        assertNull(UfcRankingsService.extractAthleteHeadshotFromDoc(org.jsoup.Jsoup.parse(placeholderHtml), "Tank Abbott"));
+    }
+
+    @Test
+    void runMissingPhotoBackfill_UpdatesMissingFightersInPriorityOrderAndBackfillsFights() {
+        Fighter activeNoPhoto = Fighter.builder().id(1L).name("Sean Strickland").slug("sean-strickland").active(true).build();
+        Fighter inactiveNoPhoto = Fighter.builder().id(2L).name("Old Fighter").slug("old-fighter").active(false).build();
+        Fighter alreadyHasPhoto = Fighter.builder().id(3L).name("Alex Pereira").slug("alex-pereira").photoUrl("https://existing.png").active(true).build();
+
+        when(fighterRepository.findAll()).thenReturn(List.of(inactiveNoPhoto, alreadyHasPhoto, activeNoPhoto));
+
+        UfcRankingsService stubbedService = new UfcRankingsService(
+                fighterRepository, fighterService, fightRepository, eventRepository, true, "https://www.ufc.com/rankings") {
+            @Override
+            protected String fetchAthleteHeadshotSafely(String fighterName, String athletePath) {
+                return "/athlete/sean-strickland".equals(athletePath)
+                        ? "https://ufc.com/images/STRICKLAND_SEAN.png"
+                        : null;
+            }
+        };
+
+        List<Fighter> prioritized = stubbedService.findFightersMissingPhotoPrioritized();
+        assertEquals(2, prioritized.size());
+        assertEquals("Sean Strickland", prioritized.get(0).getName());
+
+        int updated = stubbedService.runMissingPhotoBackfill(prioritized, 0L);
+
+        assertEquals(1, updated);
+        assertEquals("https://ufc.com/images/STRICKLAND_SEAN.png", activeNoPhoto.getPhotoUrl());
+        assertNull(inactiveNoPhoto.getPhotoUrl());
+        verify(fighterRepository).saveAll(List.of(activeNoPhoto));
+        verify(fighterService).backfillAllFightPhotos();
     }
 }

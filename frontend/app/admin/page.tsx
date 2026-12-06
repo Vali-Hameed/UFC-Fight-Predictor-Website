@@ -14,6 +14,7 @@ import {
   triggerApiSportsEnrich,
   triggerSyncAllFighters,
   triggerSyncUfcRankings,
+  triggerSyncAllUfcPhotos,
   triggerRecalculateLeaderboards,
   warnUser,
   banUser,
@@ -39,6 +40,7 @@ export default function AdminPage() {
   const [enrichingApiSports, setEnrichingApiSports] = useState(false);
   const [syncingFighters, setSyncingFighters] = useState(false);
   const [syncingRankings, setSyncingRankings] = useState(false);
+  const [syncingUfcPhotos, setSyncingUfcPhotos] = useState(false);
   const [recalculatingLeaderboards, setRecalculatingLeaderboards] = useState(false);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string>>({});
   const [selectedLogs, setSelectedLogs] = useState<Set<number>>(new Set());
@@ -151,6 +153,31 @@ export default function AdminPage() {
       toast.error(error?.message || "Failed to sync UFC rankings.");
     } finally {
       setSyncingRankings(false);
+    }
+  };
+
+  const handleSyncAllUfcPhotos = async () => {
+    if (!token) return;
+    setSyncingUfcPhotos(true);
+    try {
+      const res = await triggerSyncAllUfcPhotos(token);
+      if (res.lastError) {
+        toast.error(res.lastError);
+      } else if (res.totalMissing === 0 && !res.running) {
+        toast.success("All fighters already have headshots!");
+      } else if (res.started) {
+        toast.success(
+          `Started background ufc.com headshot backfill for ${res.totalMissing} fighter(s) (0 API quota). Click again to check progress.`
+        );
+      } else {
+        toast.success(
+          `Photo backfill in progress: ${res.checked}/${res.totalMissing} checked, ${res.updated} photos found.`
+        );
+      }
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to start ufc.com photo backfill.");
+    } finally {
+      setSyncingUfcPhotos(false);
     }
   };
 
@@ -577,6 +604,14 @@ export default function AdminPage() {
                   className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   {syncingRankings ? "Syncing Rankings..." : "Sync Champions & Rankings (0 req)"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSyncAllUfcPhotos}
+                  disabled={syncingUfcPhotos}
+                  className="rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/25 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  {syncingUfcPhotos ? "Starting..." : "Backfill Missing Photos (ufc.com, 0 req)"}
                 </button>
               </div>
             </div>

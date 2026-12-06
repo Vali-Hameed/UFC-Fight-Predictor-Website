@@ -48,4 +48,10 @@ public class AdminApiSportsController {
     public ResponseEntity<UfcRankingsService.RankingsSyncResultDto> syncRankings() {
         return ResponseEntity.ok(ufcRankingsService.syncRankings());
     }
+
+    @PostMapping("/sync-ufc-photos")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<UfcRankingsService.PhotoBackfillStatusDto> syncAllMissingUfcPhotos() {
+        return ResponseEntity.ok(ufcRankingsService.startBackfillAllMissingPhotosFromUfcCom());
+    }
 }

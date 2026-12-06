@@ -27,6 +27,7 @@ const mockFetchApiSportsStatus = jest.fn();
 const mockTriggerApiSportsEnrich = jest.fn();
 const mockTriggerSyncAllFighters = jest.fn();
 const mockTriggerSyncUfcRankings = jest.fn();
+const mockTriggerSyncAllUfcPhotos = jest.fn();
 const mockTriggerRecalculateLeaderboards = jest.fn();
 const mockWarnUser = jest.fn();
 const mockBanUser = jest.fn();
@@ -40,6 +41,7 @@ jest.mock("@/lib/api", () => ({
   triggerApiSportsEnrich: (...args: unknown[]) => mockTriggerApiSportsEnrich(...args),
   triggerSyncAllFighters: (...args: unknown[]) => mockTriggerSyncAllFighters(...args),
   triggerSyncUfcRankings: (...args: unknown[]) => mockTriggerSyncUfcRankings(...args),
+  triggerSyncAllUfcPhotos: (...args: unknown[]) => mockTriggerSyncAllUfcPhotos(...args),
   triggerRecalculateLeaderboards: (...args: unknown[]) => mockTriggerRecalculateLeaderboards(...args),
   warnUser: (...args: unknown[]) => mockWarnUser(...args),
   banUser: (...args: unknown[]) => mockBanUser(...args),
@@ -523,6 +525,37 @@ describe("AdminPage", () => {
       expect(mockTriggerRecalculateLeaderboards).toHaveBeenCalledWith("admin-token");
       expect(toast.success).toHaveBeenCalledWith(
         expect.stringContaining("25 all-time users")
+      );
+    });
+  });
+
+  it("starts background ufc.com photo backfill for all missing fighters", async () => {
+    mockAuth.token = "admin-token";
+    mockAuth.user = { username: "admin", role: "ROLE_ADMIN" };
+    mockApiFetch
+      .mockResolvedValueOnce([]) // users
+      .mockResolvedValueOnce([]); // logs
+    mockTriggerSyncAllUfcPhotos.mockResolvedValueOnce({
+      started: true,
+      running: true,
+      totalMissing: 185,
+      checked: 0,
+      updated: 0,
+      lastError: null,
+    });
+
+    const user = userEvent.setup();
+    await act(async () => {
+      render(<AdminPage />);
+    });
+
+    const btn = await screen.findByRole("button", { name: "Backfill Missing Photos (ufc.com, 0 req)" });
+    await user.click(btn);
+
+    await waitFor(() => {
+      expect(mockTriggerSyncAllUfcPhotos).toHaveBeenCalledWith("admin-token");
+      expect(toast.success).toHaveBeenCalledWith(
+        expect.stringContaining("185 fighter(s)")
       );
     });
   });

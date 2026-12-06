@@ -823,6 +823,19 @@ export async function triggerSyncUfcRankings(token: string): Promise<RankingsSyn
   return apiFetch<RankingsSyncResultDto>("/api/v1/admin/api-sports/sync-rankings", { method: "POST" }, token);
 }
 
+export type PhotoBackfillStatusDto = {
+  started: boolean;
+  running: boolean;
+  totalMissing: number;
+  checked: number;
+  updated: number;
+  lastError: string | null;
+};
+
+export async function triggerSyncAllUfcPhotos(token: string): Promise<PhotoBackfillStatusDto> {
+  return apiFetch<PhotoBackfillStatusDto>("/api/v1/admin/api-sports/sync-ufc-photos", { method: "POST" }, token);
+}
+
 export type RecalculateLeaderboardsResultDto = {
   allTimeUsers: number;
   eventRows: number;
