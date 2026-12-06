@@ -10,9 +10,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       return {
         title: `${thread.title} - Forum | FightPicks`,
         description: `Join the discussion about ${thread.title} on the FightPicks forum.`,
+        alternates: {
+          canonical: `/forum/${id}`,
+        },
         openGraph: {
           title: `${thread.title} | FightPicks Forum`,
           description: `Join the discussion about ${thread.title} on the FightPicks forum.`,
+          url: `https://fightpicks.net/forum/${id}`,
         },
       };
     }

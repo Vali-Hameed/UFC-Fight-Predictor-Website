@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Fight Simulator | FightPicks",
-  description: "Simulate hypothetical fights across any weight class using our advanced machine learning models.",
+  title: "UFC Fight Simulator — AI Matchup Predictor | FightPicks",
+  description: "Simulate hypothetical UFC fights across any weight class using our machine learning prediction models.",
+  alternates: {
+    canonical: "/simulator",
+  },
   openGraph: {
-    title: "Fight Simulator | FightPicks",
-    description: "Simulate hypothetical fights and get AI predictions.",
+    title: "UFC Fight Simulator | FightPicks",
+    description: "Simulate hypothetical UFC fights and get AI win probability predictions.",
+    url: "https://fightpicks.net/simulator",
   },
 };
 

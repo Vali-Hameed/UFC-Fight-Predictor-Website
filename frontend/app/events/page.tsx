@@ -3,11 +3,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Event Schedule & Results | FightPicks",
-  description: "Explore upcoming and past fights. Dive into detailed fight cards to submit your predictions and analyze community trends.",
+  title: "UFC Event Schedule, Fight Cards & Results | FightPicks",
+  description: "Explore upcoming and past UFC events. Dive into detailed fight cards to submit your predictions, view AI win probabilities, and analyze community trends.",
+  alternates: {
+    canonical: "/events",
+  },
   openGraph: {
-    title: "Event Schedule | FightPicks",
-    description: "Explore upcoming and past fights and fight cards.",
+    title: "UFC Event Schedule & Results | FightPicks",
+    description: "Explore upcoming and past UFC events, fight cards, and AI predictions.",
+    url: "https://fightpicks.net/events",
   },
 };
 import { SectionCard } from "@/components/section-card";

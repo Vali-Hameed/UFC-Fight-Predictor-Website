@@ -18,9 +18,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       return {
         title: `${event.name} Predictions & Odds | FightPicks`,
         description: `Get AI and community predictions, stats, and odds for ${event.name} taking place in ${event.location ?? "TBD"}.`,
+        alternates: {
+          canonical: `/events/${id}`,
+        },
         openGraph: {
           title: `${event.name} Predictions | FightPicks`,
           description: `Get AI and community predictions, stats, and odds for ${event.name}.`,
+          url: `https://fightpicks.net/events/${id}`,
         },
       };
     }
@@ -119,22 +123,37 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const mainFightStatus = fightCards.find(f => f.fight.isMainEvent)?.fight.status || fightCards[0]?.fight.status;
   const displayStatus = getEventDisplayStatus(event, mainFightStatus);
 
+  const mainCardEntry = fightCards.find((f) => f.fight.isMainEvent) ?? fightCards[0] ?? null;
+
   const jsonLd = {
     "@context": "https://schema.org",
-    "@type": "SportsEvent",
-    name: event.name,
-    startDate: event.eventDate,
-    location: {
-      "@type": "Place",
-      name: event.location || "TBD",
-    },
-    sport: "Mixed Martial Arts",
-    competitor: fightCards
-      .map((f) => [
-        { "@type": "Person", name: f.fight.fighter1Name },
-        { "@type": "Person", name: f.fight.fighter2Name },
-      ])
-      .flat(),
+    "@graph": [
+      {
+        "@type": "SportsEvent",
+        name: event.name,
+        url: `https://fightpicks.net/events/${id}`,
+        startDate: event.eventDate,
+        location: {
+          "@type": "Place",
+          name: event.location || "TBD",
+        },
+        sport: "Mixed Martial Arts",
+        competitor: fightCards
+          .map((f) => [
+            { "@type": "Person", name: f.fight.fighter1Name },
+            { "@type": "Person", name: f.fight.fighter2Name },
+          ])
+          .flat(),
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: "https://fightpicks.net" },
+          { "@type": "ListItem", position: 2, name: "UFC Events", item: "https://fightpicks.net/events" },
+          { "@type": "ListItem", position: 3, name: event.name, item: `https://fightpicks.net/events/${id}` },
+        ],
+      },
+    ],
   };
 
   return (
@@ -145,6 +164,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       />
       <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
         <SectionCard eyebrow="Event detail" title={event.name} description={<>{event.location ?? "Unknown location"} • {displayStatus}{event.eventDate ? <> • <LocalTime dateStr={event.eventDate} /></> : ""}</>}>
+          {mainCardEntry?.fight.fighter1Name && mainCardEntry?.fight.fighter2Name && (
+            <p className="mb-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm leading-relaxed text-white/75">
+              <strong className="text-white">{event.name}</strong> features{" "}
+              <strong className="text-white">{fightCards.length} scheduled bout{fightCards.length === 1 ? "" : "s"}</strong>,
+              headlined by <strong className="text-white">{mainCardEntry.fight.fighter1Name} vs. {mainCardEntry.fight.fighter2Name}</strong>
+              {mainCardEntry.mlPrediction?.predictedWinner
+                ? ` — FightPicks AI favors ${mainCardEntry.mlPrediction.predictedWinner} (${Math.round((mainCardEntry.mlPrediction.confidenceScore ?? 0) * 100)}% confidence)`
+                : ""}.
+            </p>
+          )}
           <div className="mb-6 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
             <strong>Pro Tip:</strong> Want to know how prediction scoring works? Check out the <Link href="/leaderboard" className="font-semibold text-gold hover:underline">Scoring Rules</Link> before you lock in your picks!
           </div>

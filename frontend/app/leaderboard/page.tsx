@@ -2,11 +2,15 @@ export const dynamic = "force-dynamic";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Global Leaderboard | FightPicks",
-  description: "View the global rankings of the best fight predictors. Track prediction accuracy, total points, and win streaks.",
+  title: "Global Leaderboard & Scoring Rules | FightPicks",
+  description: "View the global and seasonal rankings of the top UFC fight predictors on FightPicks. Track prediction accuracy, total points, win streaks, and scoring rules.",
+  alternates: {
+    canonical: "/leaderboard",
+  },
   openGraph: {
     title: "Global Leaderboard | FightPicks",
-    description: "View the global rankings of the best fight predictors.",
+    description: "View the global rankings of the best UFC fight predictors and scoring rules.",
+    url: "https://fightpicks.net/leaderboard",
   },
 };
 import { SectionCard } from "@/components/section-card";
@@ -19,8 +23,35 @@ export default async function LeaderboardPage() {
     apiFetch<LeaderboardFiltersDto>("/api/v1/leaderboard/filters").catch(() => null),
   ]);
 
+  const faqJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "How does UFC prediction scoring work on FightPicks?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Correctly predicting the fight winner awards 10 base points. Correctly calling the finish method adds +4 points, predicting the exact round adds +7 points, and nailing all three (Winner, Method, and Round) earns a +10 Perfect Pick bonus for 31 total points.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How are FightPicks leaderboards tracked?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "FightPicks tracks All-Time career leaderboards, annual Season leaderboards, and individual Event leaderboards based on total points, accuracy, and win streaks.",
+        },
+      },
+    ],
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+      />
       <SectionCard eyebrow="Ranks" title="Global leaderboard" description="See who holds the crown. Rankings are based on total prediction points, accuracy, and current win streaks.">
         <LeaderboardView initialLeaderboard={leaderboard} initialFilters={filters} />
       </SectionCard>

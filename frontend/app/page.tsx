@@ -1,9 +1,25 @@
 export const dynamic = "force-dynamic";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { SectionCard } from "@/components/section-card";
 import { LocalTime } from "@/components/local-time";
 import { CosmeticUsername } from "@/components/cosmetic-username";
 import { apiFetch, EventDto, LeaderboardDto, FightDto, MlPredictionDto, CommunityVoteDto, getEventLeaderboard, getEventDisplayStatus, getGlobalAccuracy, formatEventDate } from "@/lib/api";
+
+export const metadata: Metadata = {
+  title: "FightPicks — AI UFC Fight Predictions, Live Rankings & Fighter Stats",
+  description:
+    "Make UFC fight predictions, compare your picks against machine learning win probabilities, browse official UFC champions and Top 15 rankings, and simulate hypothetical MMA matchups.",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    title: "FightPicks — AI UFC Fight Predictions & Live Rankings",
+    description:
+      "AI-powered UFC fight predictions, official division rankings, fighter profiles, fight simulator, and community leaderboards.",
+    url: "https://fightpicks.net",
+  },
+};
 
 export default async function HomePage() {
   const events = await apiFetch<EventDto[]>("/api/v1/events").catch(() => []);
@@ -24,8 +40,31 @@ export default async function HomePage() {
   let communityAccuracy = globalStats.communityAccuracy;
   let aiAccuracy = globalStats.aiAccuracy;
 
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        name: "FightPicks",
+        url: "https://fightpicks.net",
+        description:
+          "AI-powered UFC fight predictions, official UFC rankings, fighter profiles, fight simulator, and community prediction leaderboards.",
+      },
+      {
+        "@type": "Organization",
+        name: "FightPicks",
+        url: "https://fightpicks.net",
+        logo: "https://fightpicks.net/logo.png",
+      },
+    ],
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <section className="grid gap-6 rounded-[2rem] border border-white/10 bg-gradient-to-br from-panel via-bg to-panelSoft p-8 shadow-2xl shadow-black/30 lg:grid-cols-[1.3fr_0.7fr] lg:p-12">
         <div className="space-y-6">
           <div className="inline-flex rounded-full border border-accent/30 bg-accent/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.35em] text-accent">

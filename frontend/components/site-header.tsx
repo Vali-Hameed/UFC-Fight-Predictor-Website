@@ -11,6 +11,7 @@ import { toast } from "sonner";
 
 const links: ReadonlyArray<{ href: Route; label: string }> = [
   { href: "/events", label: "Events" },
+  { href: "/rankings" as Route, label: "Rankings" },
   { href: "/fighters" as Route, label: "Fighters" },
   { href: "/leaderboard", label: "Leaderboard" },
   { href: "/simulator", label: "Simulator" },

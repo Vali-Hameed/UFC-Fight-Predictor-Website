@@ -102,19 +102,39 @@ export default async function FighterProfilePage({
 
   const jsonLd = {
     "@context": "https://schema.org",
-    "@type": "Person",
-    name: fighter.name,
-    alternateName: fighter.nickname || undefined,
-    image: fighter.photoUrl || undefined,
-    url: `https://fightpicks.net/fighters/${fighter.slug}`,
-    jobTitle: fighter.isChampion
-      ? `UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
-      : "UFC Mixed Martial Artist",
-    affiliation: fighter.teamName
-      ? { "@type": "SportsTeam", name: fighter.teamName }
-      : { "@type": "SportsOrganization", name: "UFC" },
-    description: `${fighter.name} UFC profile with ${fighter.ufcWins}-${fighter.ufcLosses}${fighter.ufcDraws > 0 ? `-${fighter.ufcDraws}` : ""} UFC record${fighter.category ? ` in ${fighter.category}` : ""}.`,
+    "@graph": [
+      {
+        "@type": "Person",
+        name: fighter.name,
+        alternateName: fighter.nickname || undefined,
+        image: fighter.photoUrl || undefined,
+        url: `https://fightpicks.net/fighters/${fighter.slug}`,
+        jobTitle: fighter.isChampion
+          ? `UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
+          : "UFC Mixed Martial Artist",
+        affiliation: fighter.teamName
+          ? { "@type": "SportsTeam", name: fighter.teamName }
+          : { "@type": "SportsOrganization", name: "UFC" },
+        description: `${fighter.name} UFC profile with ${fighter.ufcWins}-${fighter.ufcLosses}${fighter.ufcDraws > 0 ? `-${fighter.ufcDraws}` : ""} UFC record${fighter.category ? ` in ${fighter.category}` : ""}.`,
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: "https://fightpicks.net" },
+          { "@type": "ListItem", position: 2, name: "UFC Fighters", item: "https://fightpicks.net/fighters" },
+          { "@type": "ListItem", position: 3, name: fighter.name, item: `https://fightpicks.net/fighters/${fighter.slug}` },
+        ],
+      },
+    ],
   };
+
+  const statusPhrase = fighter.isChampion
+    ? `the current UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
+    : fighter.isInterimChampion
+    ? `the Interim UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
+    : fighter.divisionRank != null
+    ? `ranked #${fighter.divisionRank} in the UFC ${fighter.rankedDivision || fighter.category || ""} division`.trim()
+    : `a UFC ${fighter.category ? `${fighter.category} ` : ""}fighter`;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
@@ -192,6 +212,20 @@ export default async function FighterProfilePage({
             {fighter.teamName && (
               <p className="mt-2 text-sm text-white/70">Gym / Team: {fighter.teamName}</p>
             )}
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/65">
+              {fighter.name}
+              {fighter.nickname ? ` ("${fighter.nickname}")` : ""} is {statusPhrase}
+              {fighter.p4pRank != null ? ` (#${fighter.p4pRank} Pound-for-Pound)` : ""}, holding a{" "}
+              <strong className="text-white/90">
+                {fighter.ufcWins}-{fighter.ufcLosses}
+                {fighter.ufcDraws > 0 ? `-${fighter.ufcDraws}` : ""}
+              </strong>{" "}
+              UFC record
+              {fighter.ufcWins > 0
+                ? ` (${fighter.winsByKo} KO/TKO, ${fighter.winsBySubmission} Sub, ${fighter.winsByDecision} Dec — ${finishRate}% finish rate)`
+                : ""}
+              .
+            </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-center sm:justify-start gap-3">
               <Link

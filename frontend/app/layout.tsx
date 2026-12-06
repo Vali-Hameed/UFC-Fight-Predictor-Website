@@ -45,11 +45,16 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
           <SiteHeader />
           <main className="min-h-[calc(100vh-100px)]">{children}</main>
           <footer className="border-t border-white/10 py-6 text-center text-sm text-white/40">
-            <div className="mb-2 flex justify-center gap-4">
+            <nav aria-label="Footer navigation" className="mb-3 flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs text-white/55">
+              <Link href="/events" className="hover:text-white transition">Events</Link>
+              <Link href={"/rankings" as import("next").Route} className="hover:text-white transition">Rankings</Link>
+              <Link href={"/fighters" as import("next").Route} className="hover:text-white transition">Fighters</Link>
+              <Link href="/simulator" className="hover:text-white transition">Simulator</Link>
+              <Link href="/leaderboard" className="hover:text-white transition">Leaderboard</Link>
               <Link href="/privacy" className="hover:text-white transition">Privacy Policy</Link>
               <Link href="/terms" className="hover:text-white transition">Terms of Service</Link>
-            </div>
-            <p>&copy; {new Date().getFullYear()} Vali Hameed</p>
+            </nav>
+            <p>&copy; {new Date().getFullYear()} Vali Hameed • Independent fan platform, not affiliated with or endorsed by UFC / Zuffa, LLC.</p>
           </footer>
           <CookieBanner />
         </Providers>
