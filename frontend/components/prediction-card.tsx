@@ -233,42 +233,54 @@ export function PredictionCard({
               </span>
             )}
           </div>
-          <div className="mt-2 flex items-center gap-3">
-            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && fight.fighter1Name && (
-              <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="shrink-0 transition hover:opacity-85">
-                <FighterAvatar name={fight.fighter1Name} imageUrl={fight.fighter1ImageUrl} />
-              </Link>
-            )}
-            <h3 className={`text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
-              {fight.fighter1Name ? (
-                <>
+          <h3 className={`mt-2 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5 text-lg sm:text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
+            {fight.fighter1Name ? (
+              <span className="flex items-center gap-3 min-w-0">
+                {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && (
+                  <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="shrink-0 transition hover:opacity-85">
+                    <FighterAvatar name={fight.fighter1Name} imageUrl={fight.fighter1ImageUrl} />
+                  </Link>
+                )}
+                <span className="min-w-0">
                   {!isArchived && fight.status !== "COMPLETED" && (
                     <FighterRankBadge meta={fighter1Meta} fightWeightClass={fight.weightClass} />
                   )}
                   <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="hover:text-gold hover:underline transition">
                     {fight.fighter1Name}
                   </Link>
-                </>
-              ) : null}
-              {" vs "}
-              {fight.fighter2Name ? (
-                <>
+                </span>
+              </span>
+            ) : null}
+            <span
+              className={`${
+                fight.fighter1ImageUrl || fight.fighter2ImageUrl ? "pl-[52px]" : ""
+              } text-xs font-semibold uppercase tracking-[0.2em] text-white/40 no-underline sm:pl-0 sm:text-xl sm:normal-case sm:tracking-normal sm:text-white`}
+            >
+              vs
+            </span>
+            {fight.fighter2Name ? (
+              <span className="flex items-center gap-3 sm:flex-row-reverse min-w-0">
+                {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && (
+                  <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="shrink-0 transition hover:opacity-85">
+                    <FighterAvatar name={fight.fighter2Name} imageUrl={fight.fighter2ImageUrl} />
+                  </Link>
+                )}
+                <span className="min-w-0">
                   {!isArchived && fight.status !== "COMPLETED" && (
                     <FighterRankBadge meta={fighter2Meta} fightWeightClass={fight.weightClass} />
                   )}
                   <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="hover:text-gold hover:underline transition">
                     {fight.fighter2Name}
                   </Link>
-                </>
-              ) : null}
-              {fight.status === "CANCELED" && <span className="ml-2 inline-block rounded-full bg-red-500/20 px-2 py-0.5 text-xs font-bold uppercase tracking-widest text-red-400 no-underline align-middle">Canceled</span>}
-            </h3>
-            {(fight.fighter1ImageUrl || fight.fighter2ImageUrl) && fight.fighter2Name && (
-              <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="shrink-0 transition hover:opacity-85">
-                <FighterAvatar name={fight.fighter2Name} imageUrl={fight.fighter2ImageUrl} />
-              </Link>
+                </span>
+              </span>
+            ) : null}
+            {fight.status === "CANCELED" && (
+              <span className="self-start sm:self-auto inline-block rounded-full bg-red-500/20 px-2 py-0.5 text-xs font-bold uppercase tracking-widest text-red-400 no-underline">
+                Canceled
+              </span>
             )}
-          </div>
+          </h3>
           <p className="mt-1 text-sm text-white/55">
             Status: {fight.liveStatus && fight.status !== "COMPLETED" ? fight.liveStatus.replace("STATUS_", "").replace(/_/g, " ").replace("SCHEDULED", "UPCOMING").replace(/ \d+$/, "") : (fight.status ?? "UNKNOWN")}
           </p>
