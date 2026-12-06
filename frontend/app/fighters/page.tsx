@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { SectionCard } from "@/components/section-card";
-import { fetchFighterDirectory, FighterSummaryDto } from "@/lib/api";
+import { fetchFighterDirectory, FighterSummaryDto, formatRankBadge } from "@/lib/api";
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -175,7 +175,9 @@ export default function FightersDirectoryPage() {
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {fighters.map((fighter) => (
+            {fighters.map((fighter) => {
+              const badge = formatRankBadge(fighter, fighter.category, false);
+              return (
               <Link
                 key={fighter.id}
                 href={`/fighters/${fighter.slug}` as Route}
@@ -188,19 +190,18 @@ export default function FightersDirectoryPage() {
                 <FighterCardAvatar name={fighter.name} photoUrl={fighter.photoUrl} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {fighter.isChampion && (
-                      <span className="shrink-0 rounded-full border border-gold/50 bg-gold/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold">
-                        Champion
-                      </span>
-                    )}
-                    {!fighter.isChampion && fighter.isInterimChampion && (
-                      <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                        Interim
-                      </span>
-                    )}
-                    {!fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank != null && (
-                      <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/90">
-                        #{fighter.divisionRank}
+                    {badge && (
+                      <span
+                        title={badge.title}
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          badge.variant === "champion"
+                            ? "border-gold/50 bg-gold/20 text-gold"
+                            : badge.variant === "interim"
+                            ? "border-amber-400/40 bg-amber-500/20 text-amber-300"
+                            : "border-white/20 bg-white/10 text-white/90"
+                        }`}
+                      >
+                        {badge.label}
                       </span>
                     )}
                     <h3 className="truncate text-base font-semibold text-white group-hover:text-gold transition">
@@ -231,7 +232,8 @@ export default function FightersDirectoryPage() {
                   </div>
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </div>
         )}
 

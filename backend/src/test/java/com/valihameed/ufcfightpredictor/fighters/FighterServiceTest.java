@@ -219,4 +219,28 @@ class FighterServiceTest {
         assertEquals("LOSS", profile.getFightHistory().get(0).getResult());
         assertEquals("WIN", profile.getFightHistory().get(1).getResult());
     }
+
+    @Test
+    void upsertFighter_PreservesOfficialRankedDivisionAgainstStaleApiSportsOverwrite() {
+        Fighter rankedTopuria = Fighter.builder()
+                .id(1L)
+                .apiSportsId(555L)
+                .name("Ilia Topuria")
+                .normalizedName("ilia topuria")
+                .slug("ilia-topuria")
+                .category("Lightweight")
+                .rankedDivision("Lightweight")
+                .divisionRank(1)
+                .build();
+
+        when(fighterRepository.findByApiSportsId(555L)).thenReturn(Optional.of(rankedTopuria));
+        when(fighterRepository.save(any(Fighter.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Fighter updated = fighterService.upsertFighter(
+                555L, "Ilia Topuria", "El Matador", "https://media.api-sports.io/mma/fighters/555.png",
+                null, null, null, null, "Featherweight", null, null, true);
+
+        assertEquals("Lightweight", updated.getCategory());
+        assertEquals("El Matador", updated.getNickname());
+    }
 }

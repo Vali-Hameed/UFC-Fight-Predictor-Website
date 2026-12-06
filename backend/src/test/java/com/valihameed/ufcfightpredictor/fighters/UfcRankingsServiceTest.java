@@ -1,6 +1,10 @@
 package com.valihameed.ufcfightpredictor.fighters;
 
+import com.valihameed.ufcfightpredictor.models.Event;
+import com.valihameed.ufcfightpredictor.models.Fight;
 import com.valihameed.ufcfightpredictor.models.Fighter;
+import com.valihameed.ufcfightpredictor.repository.EventRepository;
+import com.valihameed.ufcfightpredictor.repository.FightRepository;
 import com.valihameed.ufcfightpredictor.repository.FighterRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -19,12 +24,16 @@ class UfcRankingsServiceTest {
 
     @Mock private FighterRepository fighterRepository;
     @Mock private FighterService fighterService;
+    @Mock private FightRepository fightRepository;
+    @Mock private EventRepository eventRepository;
 
     private UfcRankingsService service;
 
     @BeforeEach
     void setUp() {
-        service = new UfcRankingsService(fighterRepository, fighterService, true, "https://www.ufc.com/rankings");
+        service = new UfcRankingsService(
+                fighterRepository, fighterService, fightRepository, eventRepository,
+                true, "https://www.ufc.com/rankings");
     }
 
     @Test
@@ -145,5 +154,117 @@ class UfcRankingsServiceTest {
         assertEquals(0, res.getChampionsSynced());
         verify(fighterRepository, never()).findAllRankedOrChampion();
         verify(fighterRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void parseRankingsHtml_DetectsOfficialDivisionTies() {
+        String html = """
+                <html><body>
+                  <div class="view-grouping">
+                    <div class="view-grouping-header">Flyweight</div>
+                    <div class="rankings--athlete--champion"><h5><a href="#">Joshua Van</a></h5></div>
+                    <table><tbody>
+                      <tr><td class="views-field-weight-class-rank">1</td><td class="views-field-title"><a href="#">Manel Kape</a></td></tr>
+                      <tr><td class="views-field-weight-class-rank">1</td><td class="views-field-title"><a href="#">Alexandre Pantoja</a></td></tr>
+                      <tr><td class="views-field-weight-class-rank">3</td><td class="views-field-title"><a href="#">Brandon Royval</a></td></tr>
+                    </tbody></table>
+                  </div>
+                </body></html>
+                """;
+
+        UfcRankingsService.ParsedRankings parsed = UfcRankingsService.parseRankingsHtml(html);
+
+        assertTrue(parsed.divisionEntries().stream().anyMatch(
+                e -> e.fighterName().equals("Manel Kape") && Integer.valueOf(1).equals(e.rank()) && e.tied()));
+        assertTrue(parsed.divisionEntries().stream().anyMatch(
+                e -> e.fighterName().equals("Alexandre Pantoja") && Integer.valueOf(1).equals(e.rank()) && e.tied()));
+        assertTrue(parsed.divisionEntries().stream().anyMatch(
+                e -> e.fighterName().equals("Brandon Royval") && Integer.valueOf(3).equals(e.rank()) && !e.tied()));
+    }
+
+    @Test
+    void applyRankingsFromHtml_OverwritesStaleApiSportsCategoryAndReconcilesCrossDivisionMoveFromFights() {
+        StringBuilder html = new StringBuilder("<html><body>");
+        String[] divisions = {"Flyweight", "Bantamweight", "Featherweight", "Lightweight", "Welterweight", "Light Heavyweight"};
+        for (int d = 0; d < divisions.length; d++) {
+            String champName = d == 4 ? "Islam Makhachev" : ("Champ " + d);
+            html.append("<div class='view-grouping'><div class='view-grouping-header'>")
+                    .append(divisions[d])
+                    .append("</div><div class='rankings--athlete--champion'><h5><a href='#'>")
+                    .append(champName)
+                    .append("</a></h5></div><table><tbody>");
+            for (int r = 1; r <= 6; r++) {
+                String contender = (d == 3 && r == 1) ? "Ilia Topuria"
+                        : (d == 5 && r == 4) ? "Alex Pereira"
+                        : ("Contender " + d + "_" + r);
+                html.append("<tr><td class='views-field-weight-class-rank'>")
+                        .append(r)
+                        .append("</td><td class='views-field-title'><a href='#'>")
+                        .append(contender)
+                        .append("</a></td></tr>");
+            }
+            html.append("</tbody></table></div>");
+        }
+        html.append("</body></html>");
+
+        Fighter topuria = Fighter.builder()
+                .id(1L).name("Ilia Topuria").normalizedName("ilia topuria").slug("ilia-topuria")
+                .category("Featherweight") // stale API-Sports category!
+                .build();
+        Fighter pereira = Fighter.builder()
+                .id(2L).name("Alex Pereira").normalizedName("alex pereira").slug("alex-pereira")
+                .category("Light Heavyweight")
+                .build();
+        Fighter unrankedMover = Fighter.builder()
+                .id(3L).name("Unranked Mover").normalizedName("unranked mover").slug("unranked-mover")
+                .category("Welterweight")
+                .build();
+
+        Event upcomingHwEvent = Event.builder().id(90L).name("UFC 330").eventDate(OffsetDateTime.now().plusDays(20)).build();
+        Fight pereiraHwFight = Fight.builder()
+                .id(901L).eventId(90L).fighter1Name("Alex Pereira").fighter2Name("Tom Aspinall")
+                .weightClass("UFC Heavyweight Title Bout").status("UPCOMING").build();
+        Fight unrankedMwFight = Fight.builder()
+                .id(902L).eventId(90L).fighter1Name("Unranked Mover").fighter2Name("Someone Else")
+                .weightClass("Middleweight Bout").status("UPCOMING").build();
+        Fight catchweightFight = Fight.builder()
+                .id(903L).eventId(90L).fighter1Name("Ilia Topuria").fighter2Name("Catch Opponent")
+                .weightClass("Catch Weight Bout").status("UPCOMING").build();
+
+        when(fighterRepository.findAllRankedOrChampion()).thenReturn(List.of());
+        when(fighterRepository.findAll()).thenReturn(List.of(topuria, pereira, unrankedMover));
+        when(fightRepository.findAll()).thenReturn(List.of(pereiraHwFight, unrankedMwFight, catchweightFight));
+        when(eventRepository.findAll()).thenReturn(List.of(upcomingHwEvent));
+        when(fighterService.upsertFighter(isNull(), anyString(), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(), anyString(), isNull(), isNull(), eq(true)))
+                .thenAnswer(inv -> {
+                    String name = inv.getArgument(1);
+                    String div = inv.getArgument(8);
+                    return Fighter.builder().name(name).normalizedName(FighterService.normalizeName(name)).slug(FighterService.toSlug(name)).category(div).build();
+                });
+
+        service.applyRankingsFromHtml(html.toString());
+
+        // Topuria's stale Featherweight overwritten by Lightweight (and Catch Weight bout ignored!)
+        assertEquals("Lightweight", topuria.getCategory());
+        assertEquals("Lightweight", topuria.getRankedDivision());
+        assertEquals(1, topuria.getDivisionRank());
+
+        // Pereira moved to Heavyweight via upcoming fight while retaining official #4 LHW ranking
+        assertEquals("Heavyweight", pereira.getCategory());
+        assertEquals("Light Heavyweight", pereira.getRankedDivision());
+        assertEquals(4, pereira.getDivisionRank());
+
+        // Unranked mover updated from stale Welterweight to Middleweight
+        assertEquals("Middleweight", unrankedMover.getCategory());
+    }
+
+    @Test
+    void extractCanonicalDivision_ParsesUfcWeightClassesAndIgnoresCatchweight() {
+        assertEquals("Light Heavyweight", UfcRankingsService.extractCanonicalDivision("UFC Light Heavyweight Title Bout"));
+        assertEquals("Heavyweight", UfcRankingsService.extractCanonicalDivision("Heavyweight Bout"));
+        assertEquals("Women's Strawweight", UfcRankingsService.extractCanonicalDivision("Women's Strawweight Title Bout"));
+        assertEquals("Women's Flyweight", UfcRankingsService.extractCanonicalDivision("Womens Flyweight"));
+        assertNull(UfcRankingsService.extractCanonicalDivision("Catch Weight Bout"));
+        assertNull(UfcRankingsService.extractCanonicalDivision("Open Weight"));
     }
 }

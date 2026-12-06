@@ -24,6 +24,7 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
             SELECT f FROM Fighter f
             WHERE f.isChampion = true
                OR f.isInterimChampion = true
+               OR f.rankedDivision IS NOT NULL
                OR f.divisionRank IS NOT NULL
                OR f.p4pRank IS NOT NULL
             """)
@@ -45,10 +46,11 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
               AND (:championsOnly IS NULL OR :championsOnly = false OR f.isChampion = true OR f.isInterimChampion = true)
               AND (:rankedOnly IS NULL OR :rankedOnly = false OR f.isChampion = true OR f.isInterimChampion = true OR f.divisionRank IS NOT NULL OR f.p4pRank IS NOT NULL)
             ORDER BY
-              CASE WHEN f.isChampion = true THEN 0
-                   WHEN f.isInterimChampion = true THEN 1
-                   WHEN f.divisionRank IS NOT NULL THEN 2
-                   ELSE 3 END,
+              CASE WHEN f.isChampion = true AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.championDivision, f.rankedDivision, f.category, '')) = LOWER(:category)) THEN 0
+                   WHEN f.isInterimChampion = true AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.championDivision, f.rankedDivision, f.category, '')) = LOWER(:category)) THEN 1
+                   WHEN f.divisionRank IS NOT NULL AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.rankedDivision, f.category, '')) = LOWER(:category)) THEN 2
+                   WHEN f.isChampion = true OR f.isInterimChampion = true OR f.divisionRank IS NOT NULL THEN 3
+                   ELSE 4 END,
               COALESCE(f.divisionRank, 999) ASC,
               COALESCE(f.p4pRank, 999) ASC,
               CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END,
@@ -71,10 +73,11 @@ public interface FighterRepository extends JpaRepository<Fighter, Long> {
               AND (:championsOnly IS NULL OR :championsOnly = false OR f.isChampion = true OR f.isInterimChampion = true)
               AND (:rankedOnly IS NULL OR :rankedOnly = false OR f.isChampion = true OR f.isInterimChampion = true OR f.divisionRank IS NOT NULL OR f.p4pRank IS NOT NULL)
             ORDER BY
-              CASE WHEN f.isChampion = true THEN 0
-                   WHEN f.isInterimChampion = true THEN 1
-                   WHEN f.divisionRank IS NOT NULL THEN 2
-                   ELSE 3 END,
+              CASE WHEN f.isChampion = true AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.championDivision, f.rankedDivision, f.category, '')) = LOWER(:category)) THEN 0
+                   WHEN f.isInterimChampion = true AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.championDivision, f.rankedDivision, f.category, '')) = LOWER(:category)) THEN 1
+                   WHEN f.divisionRank IS NOT NULL AND (:category IS NULL OR :category = '' OR LOWER(COALESCE(f.rankedDivision, f.category, '')) = LOWER(:category)) THEN 2
+                   WHEN f.isChampion = true OR f.isInterimChampion = true OR f.divisionRank IS NOT NULL THEN 3
+                   ELSE 4 END,
               COALESCE(f.divisionRank, 999) ASC,
               CASE WHEN f.photoUrl IS NOT NULL THEN 0 ELSE 1 END,
               f.name ASC

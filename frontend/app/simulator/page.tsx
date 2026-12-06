@@ -4,7 +4,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import type { Route } from "next";
-import { apiFetch, ApiResponseError, fetchFighterPhotos, FighterQuickDto, normalizeFighterName, toFighterSlug } from "@/lib/api";
+import { apiFetch, ApiResponseError, fetchFighterPhotos, FighterQuickDto, formatRankBadge, normalizeFighterName, toFighterSlug } from "@/lib/api";
 
 function getSimulatorInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -28,6 +28,7 @@ function SimulatorFighterPreview({
 
   if (!name) return null;
   const slug = info?.slug || toFighterSlug(name);
+  const rankBadge = formatRankBadge(info, info?.category, true);
 
   return (
     <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/35 p-3">
@@ -48,19 +49,18 @@ function SimulatorFighterPreview({
         )}
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            {info?.isChampion && (
-              <span className="shrink-0 rounded-full border border-gold/50 bg-gold/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-gold">
-                C
-              </span>
-            )}
-            {!info?.isChampion && info?.isInterimChampion && (
-              <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
-                IC
-              </span>
-            )}
-            {!info?.isChampion && !info?.isInterimChampion && info?.divisionRank != null && (
-              <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/90">
-                #{info.divisionRank}
+            {rankBadge && (
+              <span
+                title={rankBadge.title}
+                className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                  rankBadge.variant === "champion"
+                    ? "border-gold/50 bg-gold/20 text-gold"
+                    : rankBadge.variant === "interim"
+                    ? "border-amber-400/40 bg-amber-500/20 text-amber-300"
+                    : "border-white/20 bg-white/10 text-white/90"
+                }`}
+              >
+                {rankBadge.label}
               </span>
             )}
             <p className="truncate text-sm font-semibold text-white">{name}</p>

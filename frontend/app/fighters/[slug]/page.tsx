@@ -72,27 +72,31 @@ export default async function FighterProfilePage({
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
               {fighter.isChampion && (
                 <span className="rounded-full border border-gold/60 bg-gold/25 px-3 py-1 text-xs font-bold uppercase tracking-[0.18em] text-gold">
-                  UFC {fighter.championDivision || fighter.category || ""} Champion
+                  UFC {fighter.championDivision || fighter.rankedDivision || fighter.category || ""} Champion
                 </span>
               )}
               {!fighter.isChampion && fighter.isInterimChampion && (
                 <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-bold uppercase tracking-[0.18em] text-amber-300">
-                  Interim {fighter.championDivision || fighter.category || ""} Champion
+                  Interim {fighter.championDivision || fighter.rankedDivision || fighter.category || ""} Champion
                 </span>
               )}
               {!fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank != null && (
                 <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-bold uppercase tracking-[0.15em] text-white">
-                  #{fighter.divisionRank} {fighter.category || "Ranked"}
+                  {fighter.divisionRankTied ? `T-#${fighter.divisionRank}` : `#${fighter.divisionRank}`}{" "}
+                  {fighter.rankedDivision || fighter.category || "Ranked"}
                 </span>
               )}
+              {fighter.category &&
+                ((!fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank == null) ||
+                  ((fighter.championDivision || fighter.rankedDivision) &&
+                    (fighter.championDivision || fighter.rankedDivision)?.toLowerCase() !== fighter.category.toLowerCase())) && (
+                  <span className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-gold">
+                    {fighter.category}
+                  </span>
+                )}
               {fighter.p4pRank != null && (
                 <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs font-semibold uppercase tracking-[0.15em] text-amber-200">
                   #{fighter.p4pRank} Pound-for-Pound
-                </span>
-              )}
-              {fighter.category && !fighter.isChampion && !fighter.isInterimChampion && fighter.divisionRank == null && (
-                <span className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-gold">
-                  {fighter.category}
                 </span>
               )}
               {fighter.active != null && (

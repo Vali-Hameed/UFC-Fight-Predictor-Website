@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
-import { apiFetch, FightDto, FighterQuickDto, MlPredictionDto, CommunityVoteDto, toFighterSlug } from "@/lib/api";
+import { apiFetch, FightDto, FighterQuickDto, MlPredictionDto, CommunityVoteDto, formatRankBadge, toFighterSlug } from "@/lib/api";
 import { useAuth } from "@/lib/session";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -18,39 +18,29 @@ type PredictionCardProps = {
   fighter2Meta?: FighterQuickDto | null;
 };
 
-function FighterRankBadge({ meta }: { meta?: FighterQuickDto | null }) {
-  if (!meta) return null;
-  if (meta.isChampion) {
-    return (
-      <span
-        title={`UFC ${meta.championDivision || meta.category || ""} Champion`.trim()}
-        className="mr-1.5 inline-block rounded-full border border-gold/60 bg-gold/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold align-middle"
-      >
-        C
-      </span>
-    );
-  }
-  if (meta.isInterimChampion) {
-    return (
-      <span
-        title={`Interim ${meta.championDivision || meta.category || ""} Champion`.trim()}
-        className="mr-1.5 inline-block rounded-full border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300 align-middle"
-      >
-        IC
-      </span>
-    );
-  }
-  if (meta.divisionRank != null) {
-    return (
-      <span
-        title={`#${meta.divisionRank} ${meta.category || "Ranked"}`.trim()}
-        className="mr-1.5 inline-block rounded-full border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white/85 align-middle"
-      >
-        #{meta.divisionRank}
-      </span>
-    );
-  }
-  return null;
+function FighterRankBadge({
+  meta,
+  fightWeightClass,
+}: {
+  meta?: FighterQuickDto | null;
+  fightWeightClass?: string | null;
+}) {
+  const badge = formatRankBadge(meta, fightWeightClass, true);
+  if (!badge) return null;
+  const classes =
+    badge.variant === "champion"
+      ? "border-gold/60 bg-gold/20 text-gold"
+      : badge.variant === "interim"
+      ? "border-amber-400/50 bg-amber-500/20 text-amber-300"
+      : "border-white/20 bg-white/10 text-white/85";
+  return (
+    <span
+      title={badge.title}
+      className={`mr-1.5 inline-block rounded-full border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider align-middle ${classes}`}
+    >
+      {badge.label}
+    </span>
+  );
 }
 
 const methodOptions = ["Any Method", "KO/TKO", "Submission", "Decision"];
@@ -252,7 +242,9 @@ export function PredictionCard({
             <h3 className={`text-xl font-semibold ${fight.status === "CANCELED" ? "text-white/50 line-through" : "text-white"}`}>
               {fight.fighter1Name ? (
                 <>
-                  {!isArchived && fight.status !== "COMPLETED" && <FighterRankBadge meta={fighter1Meta} />}
+                  {!isArchived && fight.status !== "COMPLETED" && (
+                    <FighterRankBadge meta={fighter1Meta} fightWeightClass={fight.weightClass} />
+                  )}
                   <Link href={`/fighters/${toFighterSlug(fight.fighter1Name)}` as Route} className="hover:text-gold hover:underline transition">
                     {fight.fighter1Name}
                   </Link>
@@ -261,7 +253,9 @@ export function PredictionCard({
               {" vs "}
               {fight.fighter2Name ? (
                 <>
-                  {!isArchived && fight.status !== "COMPLETED" && <FighterRankBadge meta={fighter2Meta} />}
+                  {!isArchived && fight.status !== "COMPLETED" && (
+                    <FighterRankBadge meta={fighter2Meta} fightWeightClass={fight.weightClass} />
+                  )}
                   <Link href={`/fighters/${toFighterSlug(fight.fighter2Name)}` as Route} className="hover:text-gold hover:underline transition">
                     {fight.fighter2Name}
                   </Link>

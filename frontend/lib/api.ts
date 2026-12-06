@@ -577,7 +577,9 @@ export type FighterSummaryDto = {
   isChampion?: boolean | null;
   isInterimChampion?: boolean | null;
   championDivision?: string | null;
+  rankedDivision?: string | null;
   divisionRank?: number | null;
+  divisionRankTied?: boolean | null;
   p4pRank?: number | null;
   ufcWins: number;
   ufcLosses: number;
@@ -593,7 +595,9 @@ export type FighterQuickDto = {
   isChampion?: boolean | null;
   isInterimChampion?: boolean | null;
   championDivision?: string | null;
+  rankedDivision?: string | null;
   divisionRank?: number | null;
+  divisionRankTied?: boolean | null;
   p4pRank?: number | null;
 };
 
@@ -634,7 +638,9 @@ export type FighterProfileDto = {
   isChampion?: boolean | null;
   isInterimChampion?: boolean | null;
   championDivision?: string | null;
+  rankedDivision?: string | null;
   divisionRank?: number | null;
+  divisionRankTied?: boolean | null;
   p4pRank?: number | null;
   ufcWins: number;
   ufcLosses: number;
@@ -684,6 +690,101 @@ export function normalizeFighterName(name: string | null | undefined): string {
 export function toFighterSlug(name: string | null | undefined): string {
   const normalized = normalizeFighterName(name);
   return normalized ? normalized.replace(/\s+/g, "-") : "unknown-fighter";
+}
+
+export type RankBadgeInfo = {
+  label: string;
+  title: string;
+  variant: "champion" | "interim" | "ranked";
+};
+
+export function normalizeDivisionName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const lower = raw.trim().replace(/['’`]/g, "").toLowerCase().replace(/\s+/g, " ");
+  if (lower.includes("catch weight") || lower.includes("catchweight") || lower.includes("open weight") || lower.includes("superfight")) {
+    return null;
+  }
+  if (lower.includes("women") || lower.includes("strawweight")) {
+    if (lower.includes("strawweight")) return "Women's Strawweight";
+    if (lower.includes("flyweight")) return "Women's Flyweight";
+    if (lower.includes("bantamweight")) return "Women's Bantamweight";
+    if (lower.includes("featherweight")) return "Women's Featherweight";
+  }
+  if (lower.includes("light heavyweight")) return "Light Heavyweight";
+  if (lower.includes("heavyweight")) return "Heavyweight";
+  if (lower.includes("middleweight")) return "Middleweight";
+  if (lower.includes("welterweight")) return "Welterweight";
+  if (lower.includes("lightweight")) return "Lightweight";
+  if (lower.includes("featherweight")) return "Featherweight";
+  if (lower.includes("bantamweight")) return "Bantamweight";
+  if (lower.includes("flyweight")) return "Flyweight";
+  return null;
+}
+
+const DIVISION_ABBR: Record<string, string> = {
+  Flyweight: "FLW",
+  Bantamweight: "BW",
+  Featherweight: "FW",
+  Lightweight: "LW",
+  Welterweight: "WW",
+  Middleweight: "MW",
+  "Light Heavyweight": "LHW",
+  Heavyweight: "HW",
+  "Women's Strawweight": "WSW",
+  "Women's Flyweight": "WFLW",
+  "Women's Bantamweight": "WBW",
+  "Women's Featherweight": "WFW",
+};
+
+export function abbreviateDivision(division: string | null | undefined): string | null {
+  const canonical = normalizeDivisionName(division);
+  return canonical ? (DIVISION_ABBR[canonical] ?? null) : null;
+}
+
+export function formatRankBadge(
+  meta: {
+    isChampion?: boolean | null;
+    isInterimChampion?: boolean | null;
+    championDivision?: string | null;
+    rankedDivision?: string | null;
+    category?: string | null;
+    divisionRank?: number | null;
+    divisionRankTied?: boolean | null;
+  } | null | undefined,
+  contextDivision?: string | null,
+  compact = true
+): RankBadgeInfo | null {
+  if (!meta) return null;
+  const ctxCanon = normalizeDivisionName(contextDivision);
+  const rankDiv = normalizeDivisionName(meta.championDivision || meta.rankedDivision || meta.category);
+  const isCrossDivision = Boolean(ctxCanon && rankDiv && ctxCanon !== rankDiv);
+  const divAbbr = isCrossDivision ? abbreviateDivision(rankDiv) : null;
+
+  if (meta.isChampion) {
+    const base = compact ? "C" : "Champion";
+    return {
+      label: divAbbr ? `${base} (${divAbbr})` : base,
+      title: `UFC ${rankDiv ?? ""} Champion`.trim(),
+      variant: "champion",
+    };
+  }
+  if (meta.isInterimChampion) {
+    const base = compact ? "IC" : "Interim";
+    return {
+      label: divAbbr ? `${base} (${divAbbr})` : base,
+      title: `Interim ${rankDiv ?? ""} Champion`.trim(),
+      variant: "interim",
+    };
+  }
+  if (meta.divisionRank != null) {
+    const rankStr = meta.divisionRankTied ? `T-#${meta.divisionRank}` : `#${meta.divisionRank}`;
+    return {
+      label: divAbbr ? `${rankStr} ${divAbbr}` : rankStr,
+      title: `${rankStr} ${rankDiv ?? "Ranked"}`.trim(),
+      variant: "ranked",
+    };
+  }
+  return null;
 }
 
 export async function fetchFighterDirectory(params: {

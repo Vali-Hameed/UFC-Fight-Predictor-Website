@@ -294,3 +294,49 @@ describe("Named API functions", () => {
     );
   });
 });
+
+describe("formatRankBadge", () => {
+  it("labels official ties as T-#1 and cross-division ranks with abbreviated division", async () => {
+    const { formatRankBadge } = await import("@/lib/api");
+
+    expect(
+      formatRankBadge(
+        { divisionRank: 1, divisionRankTied: true, rankedDivision: "Featherweight", category: "Featherweight" },
+        "Featherweight",
+        true
+      )
+    ).toEqual({ label: "T-#1", title: "T-#1 Featherweight", variant: "ranked" });
+
+    expect(
+      formatRankBadge(
+        { divisionRank: 4, divisionRankTied: false, rankedDivision: "Light Heavyweight", category: "Heavyweight" },
+        "UFC Heavyweight Title Bout",
+        true
+      )
+    ).toEqual({ label: "#4 LHW", title: "#4 Light Heavyweight", variant: "ranked" });
+
+    expect(
+      formatRankBadge(
+        { isChampion: true, championDivision: "Welterweight", category: "Welterweight" },
+        "Lightweight Bout",
+        true
+      )
+    ).toEqual({ label: "C (WW)", title: "UFC Welterweight Champion", variant: "champion" });
+
+    expect(
+      formatRankBadge(
+        { isChampion: true, championDivision: "Welterweight", category: "Welterweight" },
+        "Welterweight",
+        false
+      )
+    ).toEqual({ label: "Champion", title: "UFC Welterweight Champion", variant: "champion" });
+
+    expect(
+      formatRankBadge(
+        { divisionRank: 4, divisionRankTied: false, rankedDivision: "Light Heavyweight", category: "Light Heavyweight" },
+        "Catch Weight Bout",
+        true
+      )
+    ).toEqual({ label: "#4", title: "#4 Light Heavyweight", variant: "ranked" });
+  });
+});

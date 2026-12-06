@@ -48,7 +48,9 @@ public class FighterService {
         private Boolean isChampion;
         private Boolean isInterimChampion;
         private String championDivision;
+        private String rankedDivision;
         private Integer divisionRank;
+        private Boolean divisionRankTied;
         private Integer p4pRank;
         private int ufcWins;
         private int ufcLosses;
@@ -68,7 +70,9 @@ public class FighterService {
         private Boolean isChampion;
         private Boolean isInterimChampion;
         private String championDivision;
+        private String rankedDivision;
         private Integer divisionRank;
+        private Boolean divisionRankTied;
         private Integer p4pRank;
     }
 
@@ -117,7 +121,9 @@ public class FighterService {
         private Boolean isChampion;
         private Boolean isInterimChampion;
         private String championDivision;
+        private String rankedDivision;
         private Integer divisionRank;
+        private Boolean divisionRankTied;
         private Integer p4pRank;
         private int ufcWins;
         private int ufcLosses;
@@ -245,7 +251,18 @@ public class FighterService {
         if (hasText(weight)) fighter.setWeight(weight.trim());
         if (hasText(reach)) fighter.setReach(reach.trim());
         if (hasText(stance)) fighter.setStance(stance.trim());
-        if (hasText(category)) fighter.setCategory(category.trim());
+        if (hasText(category)) {
+            String canonicalCat = UfcRankingsService.extractCanonicalDivision(category);
+            String cleanedCat = canonicalCat != null ? canonicalCat : category.trim();
+            boolean hasAuthoritativeRanking = existing != null && (
+                    Boolean.TRUE.equals(existing.getIsChampion())
+                            || Boolean.TRUE.equals(existing.getIsInterimChampion())
+                            || hasText(existing.getRankedDivision()));
+            // Never let stale API-Sports categories overwrite an official ranked/champion division
+            if (!hasAuthoritativeRanking || !hasText(fighter.getCategory())) {
+                fighter.setCategory(cleanedCat);
+            }
+        }
         if (hasText(teamName)) fighter.setTeamName(teamName.trim());
         if (hasText(gender)) fighter.setGender(gender.trim());
         if (active != null) fighter.setActive(active);
@@ -403,8 +420,8 @@ public class FighterService {
             scored.sort((a, b) -> {
                 int cmp = Integer.compare(b.score(), a.score());
                 if (cmp != 0) return cmp;
-                int aRankPriority = rankSortBucket(a.fighter());
-                int bRankPriority = rankSortBucket(b.fighter());
+                int aRankPriority = rankSortBucket(a.fighter(), category);
+                int bRankPriority = rankSortBucket(b.fighter(), category);
                 if (aRankPriority != bRankPriority) return Integer.compare(aRankPriority, bRankPriority);
                 boolean aPhoto = hasText(a.fighter().getPhotoUrl());
                 boolean bPhoto = hasText(b.fighter().getPhotoUrl());
@@ -444,7 +461,9 @@ public class FighterService {
                     .isChampion(fighter.getIsChampion())
                     .isInterimChampion(fighter.getIsInterimChampion())
                     .championDivision(fighter.getChampionDivision())
+                    .rankedDivision(fighter.getRankedDivision())
                     .divisionRank(fighter.getDivisionRank())
+                    .divisionRankTied(fighter.getDivisionRankTied())
                     .p4pRank(fighter.getP4pRank())
                     .ufcWins(record[0])
                     .ufcLosses(record[1])
@@ -463,10 +482,13 @@ public class FighterService {
                 .build();
     }
 
-    private static int rankSortBucket(Fighter f) {
-        if (Boolean.TRUE.equals(f.getIsChampion())) return 0;
-        if (Boolean.TRUE.equals(f.getIsInterimChampion())) return 1;
-        if (f.getDivisionRank() != null) return 2 + f.getDivisionRank();
+    private static int rankSortBucket(Fighter f, String selectedCategory) {
+        boolean filterMatchesRankDiv = !hasText(selectedCategory)
+                || (hasText(f.getRankedDivision()) && selectedCategory.trim().equalsIgnoreCase(f.getRankedDivision().trim()))
+                || (!hasText(f.getRankedDivision()) && hasText(f.getCategory()) && selectedCategory.trim().equalsIgnoreCase(f.getCategory().trim()));
+        if (Boolean.TRUE.equals(f.getIsChampion())) return filterMatchesRankDiv ? 0 : 40;
+        if (Boolean.TRUE.equals(f.getIsInterimChampion())) return filterMatchesRankDiv ? 1 : 41;
+        if (f.getDivisionRank() != null) return filterMatchesRankDiv ? (2 + f.getDivisionRank()) : (50 + f.getDivisionRank());
         return 100;
     }
 
@@ -667,7 +689,9 @@ public class FighterService {
                     .isChampion(f.getIsChampion())
                     .isInterimChampion(f.getIsInterimChampion())
                     .championDivision(f.getChampionDivision())
+                    .rankedDivision(f.getRankedDivision())
                     .divisionRank(f.getDivisionRank())
+                    .divisionRankTied(f.getDivisionRankTied())
                     .p4pRank(f.getP4pRank())
                     .build();
             map.put(f.getName(), dto);
@@ -870,7 +894,9 @@ public class FighterService {
                 .isChampion(fighter != null ? fighter.getIsChampion() : null)
                 .isInterimChampion(fighter != null ? fighter.getIsInterimChampion() : null)
                 .championDivision(fighter != null ? fighter.getChampionDivision() : null)
+                .rankedDivision(fighter != null ? fighter.getRankedDivision() : null)
                 .divisionRank(fighter != null ? fighter.getDivisionRank() : null)
+                .divisionRankTied(fighter != null ? fighter.getDivisionRankTied() : null)
                 .p4pRank(fighter != null ? fighter.getP4pRank() : null)
                 .ufcWins(wins)
                 .ufcLosses(losses)

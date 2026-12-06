@@ -65,8 +65,14 @@ public class Fighter {
     @Column(name = "champion_division")
     private String championDivision;
 
+    @Column(name = "ranked_division")
+    private String rankedDivision;
+
     @Column(name = "division_rank")
     private Integer divisionRank;
+
+    @Column(name = "division_rank_tied")
+    private Boolean divisionRankTied;
 
     @Column(name = "p4p_rank")
     private Integer p4pRank;

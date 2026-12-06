@@ -6,6 +6,7 @@ import SimulatorPage from "@/app/simulator/page";
 const mockApiFetch = jest.fn();
 const mockFetchFighterPhotos = jest.fn();
 jest.mock("@/lib/api", () => ({
+  ...jest.requireActual("@/lib/api"),
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
   fetchFighterPhotos: (...args: unknown[]) => mockFetchFighterPhotos(...args),
   normalizeFighterName: (name: string) =>
