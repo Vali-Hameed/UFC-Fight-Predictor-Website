@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { Route } from "next";
 import { SectionCard } from "@/components/section-card";
-import { fetchFighterPhotos, FighterQuickDto } from "@/lib/api";
+import { abbreviateDivision, fetchFighterPhotos, FighterQuickDto } from "@/lib/api";
 
 export const metadata: Metadata = {
   title: "UFC Rankings & Current Champions (Men's & Women's Divisions + P4P) | FightPicks",
@@ -150,30 +150,41 @@ export default async function RankingsPage() {
               .map((group) => (
                 <div
                   key={group.title}
-                  className="rounded-3xl border border-gold/25 bg-gradient-to-br from-gold/10 via-white/5 to-black/30 p-5"
+                  className="min-w-0 overflow-hidden rounded-3xl border border-gold/25 bg-gradient-to-br from-gold/10 via-white/5 to-black/30 p-4 sm:p-5"
                 >
                   <h2 className="text-sm font-bold uppercase tracking-[0.2em] text-gold">
                     {group.title}
                   </h2>
                   <ol className="mt-4 space-y-2">
-                    {group.list.map((fighter) => (
-                      <li key={fighter.slug}>
-                        <Link
-                          href={`/fighters/${fighter.slug}` as Route}
-                          className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-black/25 px-3 py-2 text-sm transition hover:border-gold/40 hover:bg-white/10"
-                        >
-                          <span className="flex items-center gap-3 min-w-0">
-                            <span className="w-6 text-xs font-bold text-gold">#{fighter.p4pRank}</span>
-                            <span className="truncate font-semibold text-white">{fighter.name}</span>
-                          </span>
-                          <span className="shrink-0 text-xs text-white/50">
-                            {fighter.championDivision
-                              ? `${fighter.championDivision} C`
-                              : fighter.rankedDivision || fighter.category || ""}
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
+                    {group.list.map((fighter) => {
+                      const fullDiv = fighter.championDivision || fighter.rankedDivision || fighter.category || "";
+                      const shortDiv = abbreviateDivision(fullDiv) || fullDiv;
+                      const fullLabel = fighter.championDivision ? `${fighter.championDivision} C` : fullDiv;
+                      const shortLabel = fighter.championDivision ? `${shortDiv} C` : shortDiv;
+                      return (
+                        <li key={fighter.slug} className="min-w-0">
+                          <Link
+                            href={`/fighters/${fighter.slug}` as Route}
+                            className="flex min-w-0 items-center justify-between gap-2 sm:gap-3 rounded-xl border border-white/5 bg-black/25 px-3 py-2 text-sm transition hover:border-gold/40 hover:bg-white/10"
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+                              <span className="w-6 shrink-0 text-xs font-bold text-gold">#{fighter.p4pRank}</span>
+                              <span className="truncate font-semibold text-white">{fighter.name}</span>
+                            </span>
+                            {fullLabel && (
+                              <>
+                                <span className="shrink-0 text-[11px] font-medium text-white/55 sm:hidden">
+                                  {shortLabel}
+                                </span>
+                                <span className="hidden shrink-0 max-w-[45%] truncate text-right text-xs text-white/50 sm:inline">
+                                  {fullLabel}
+                                </span>
+                              </>
+                            )}
+                          </Link>
+                        </li>
+                      );
+                    })}
                   </ol>
                 </div>
               ))}
@@ -185,7 +196,7 @@ export default async function RankingsPage() {
           {divisions.map(({ division, champion, interim, contenders }) => (
             <section
               key={division}
-              className="flex flex-col rounded-3xl border border-white/10 bg-white/5 p-5"
+              className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-white/10 bg-white/5 p-4 sm:p-5"
             >
               <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
                 <h2 className="text-sm font-bold uppercase tracking-[0.18em] text-white">
