@@ -445,9 +445,15 @@ public class FighterService {
             last = toIdx >= scored.size();
         }
 
+        // Build a single normalized record index across all completed fights so accented/alternate-spelled
+        // fighter names (e.g. "Jiří Procházka" vs "Jiri Prochazka", "Benoît Saint Denis" vs "Benoit Saint-Denis")
+        // get accurate UFC records without N+1 queries.
+        Map<String, int[]> recordsByNormName = buildQuickRecordIndex(pageFighters);
+
         List<FighterSummaryDto> summaries = new ArrayList<>();
         for (Fighter fighter : pageFighters) {
-            int[] record = computeQuickRecord(fighter.getName());
+            int[] record = recordsByNormName.getOrDefault(
+                    normalizeName(fighter.getName()), new int[]{0, 0, 0});
             summaries.add(FighterSummaryDto.builder()
                     .id(fighter.getId())
                     .name(fighter.getName())
@@ -725,17 +731,21 @@ public class FighterService {
         Fighter fighter = fighterOpt.orElse(null);
         String targetName = fighter != null ? fighter.getName() : slugOrName.replace('-', ' ').trim();
 
-        // Find all fights involving this fighter (exact query first, plus strict normalized fallback if needed)
-        List<Fight> matchingFights = new ArrayList<>(
-                fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(targetName, targetName));
-
-        if (matchingFights.isEmpty()) {
-            for (Fight f : fightRepository.findAll()) {
-                if (isStrictNameMatch(f.getFighter1Name(), targetName) || isStrictNameMatch(f.getFighter2Name(), targetName)) {
-                    matchingFights.add(f);
+        // Find ALL fights involving this fighter across spelling/accent/order variations
+        // (e.g. "Benoit Saint Denis" + "Benoit Saint-Denis", "Jiří Procházka" + "Jiri Prochazka", "Zhang Weili" + "Weili Zhang")
+        Map<Long, Fight> matchedById = new LinkedHashMap<>();
+        for (Fight f : fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(targetName, targetName)) {
+            if (f.getId() != null) matchedById.put(f.getId(), f);
+        }
+        for (Fight f : fightRepository.findAll()) {
+            if (f.getId() != null && matchedById.containsKey(f.getId())) continue;
+            if (isStrictNameMatch(f.getFighter1Name(), targetName) || isStrictNameMatch(f.getFighter2Name(), targetName)) {
+                if (f.getId() != null) {
+                    matchedById.put(f.getId(), f);
                 }
             }
         }
+        List<Fight> matchingFights = new ArrayList<>(matchedById.values());
 
         if (fighter == null && matchingFights.isEmpty()) {
             return Optional.empty();
@@ -789,14 +799,26 @@ public class FighterService {
 
         // Also compute chronological streaks (oldest -> newest)
         List<String> completedOutcomesNewestFirst = new ArrayList<>();
+        // Deduplicate identical bouts if an unmerged duplicate event exists within ±3 days
+        Set<String> seenBoutKeys = new HashSet<>();
 
         for (Fight f : matchingFights) {
             Event ev = eventMap.get(f.getEventId());
-            boolean isF1 = ScraperUtils.isMatch(f.getFighter1Name(), displayName);
+            boolean isF1 = isStrictNameMatch(f.getFighter1Name(), displayName)
+                    || ScraperUtils.isMatch(f.getFighter1Name(), displayName);
             String oppName = isF1 ? f.getFighter2Name() : f.getFighter1Name();
             String oppImg = isF1 ? f.getFighter2ImageUrl() : f.getFighter1ImageUrl();
             if (fallbackPhoto == null) {
                 fallbackPhoto = isF1 ? f.getFighter1ImageUrl() : f.getFighter2ImageUrl();
+            }
+
+            // Skip duplicate row of the exact same bout from a duplicate event on the same weekend
+            if (ev != null && ev.getEventDate() != null && hasText(oppName)) {
+                long weekBucket = ev.getEventDate().toEpochSecond() / (3L * 24 * 3600);
+                String boutKey = normalizeName(oppName) + ":" + weekBucket;
+                if (!seenBoutKeys.add(boutKey)) {
+                    continue;
+                }
             }
 
             String outcome;
@@ -817,7 +839,7 @@ public class FighterService {
                     completedOutcomesNewestFirst.add("DRAW");
                 } else if (winnerLower.contains("canceled")) {
                     outcome = "CANCELED";
-                } else if (ScraperUtils.isMatch(displayName, winner)) {
+                } else if (isStrictNameMatch(displayName, winner) || ScraperUtils.isMatch(displayName, winner)) {
                     outcome = "WIN";
                     wins++;
                     completedOutcomesNewestFirst.add("WIN");
@@ -912,6 +934,65 @@ public class FighterService {
                 .build());
     }
 
+    private Map<String, int[]> buildQuickRecordIndex(List<Fighter> pageFighters) {
+        Map<String, int[]> records = new HashMap<>();
+        if (pageFighters == null || pageFighters.isEmpty()) return records;
+
+        Set<String> targetNorms = new HashSet<>();
+        Map<String, String> targetDisplayByNorm = new HashMap<>();
+        for (Fighter f : pageFighters) {
+            String norm = normalizeName(f.getName());
+            if (!norm.isBlank()) {
+                targetNorms.add(norm);
+                targetDisplayByNorm.putIfAbsent(norm, f.getName());
+                records.put(norm, new int[]{0, 0, 0});
+            }
+        }
+
+        List<Fight> allFights = fightRepository.findAll();
+        if (allFights.isEmpty()) {
+            // Fallback for unit tests that stub per-fighter queries rather than findAll()
+            for (String norm : targetNorms) {
+                records.put(norm, computeQuickRecord(targetDisplayByNorm.get(norm)));
+            }
+            return records;
+        }
+
+        for (Fight f : allFights) {
+            if (!"COMPLETED".equalsIgnoreCase(f.getStatus()) || !hasText(f.getResultWinner())) continue;
+            String wLower = f.getResultWinner().trim().toLowerCase(Locale.ROOT);
+            if (wLower.contains("no contest") || wLower.contains("canceled")) continue;
+            boolean isDraw = wLower.contains("draw");
+
+            for (String sideName : List.of(
+                    f.getFighter1Name() != null ? f.getFighter1Name() : "",
+                    f.getFighter2Name() != null ? f.getFighter2Name() : "")) {
+                if (sideName.isBlank()) continue;
+                String sideNorm = normalizeName(sideName);
+                String matchedNorm = targetNorms.contains(sideNorm) ? sideNorm : null;
+                if (matchedNorm == null) {
+                    for (String candNorm : targetNorms) {
+                        if (isStrictNameMatch(targetDisplayByNorm.get(candNorm), sideName)) {
+                            matchedNorm = candNorm;
+                            break;
+                        }
+                    }
+                }
+                if (matchedNorm == null) continue;
+                int[] rec = records.get(matchedNorm);
+                if (isDraw) {
+                    rec[2]++;
+                } else if (isStrictNameMatch(sideName, f.getResultWinner())
+                        || ScraperUtils.isMatch(sideName, f.getResultWinner())) {
+                    rec[0]++;
+                } else {
+                    rec[1]++;
+                }
+            }
+        }
+        return records;
+    }
+
     private int[] computeQuickRecord(String fighterName) {
         List<Fight> bouts = fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(fighterName, fighterName);
         int wins = 0, losses = 0, draws = 0;
@@ -920,7 +1001,7 @@ public class FighterService {
             String w = f.getResultWinner().trim().toLowerCase(Locale.ROOT);
             if (w.contains("draw")) draws++;
             else if (w.contains("no contest") || w.contains("canceled")) continue;
-            else if (ScraperUtils.isMatch(fighterName, f.getResultWinner())) wins++;
+            else if (isStrictNameMatch(fighterName, f.getResultWinner()) || ScraperUtils.isMatch(fighterName, f.getResultWinner())) wins++;
             else losses++;
         }
         return new int[]{wins, losses, draws};

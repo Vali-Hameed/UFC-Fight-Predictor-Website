@@ -243,4 +243,41 @@ class FighterServiceTest {
         assertEquals("Lightweight", updated.getCategory());
         assertEquals("El Matador", updated.getNickname());
     }
+
+    @Test
+    void getProfile_CombinesMixedSpellingAndAccentedFightsAndCountsWinsAccurately() {
+        Fighter jan = Fighter.builder()
+                .id(7L)
+                .name("Jan Błachowicz")
+                .normalizedName("jan blachowicz")
+                .slug("jan-blachowicz")
+                .category("Light Heavyweight")
+                .active(true)
+                .build();
+
+        Event ev1 = Event.builder().id(10L).name("UFC 253").eventDate(OffsetDateTime.parse("2020-09-27T02:00:00Z")).build();
+        Event ev2 = Event.builder().id(11L).name("UFC 259").eventDate(OffsetDateTime.parse("2021-03-07T02:00:00Z")).build();
+
+        // Mixed spelling across events: one accented, one ASCII
+        Fight f1 = Fight.builder()
+                .id(101L).eventId(10L).fighter1Name("Jan Błachowicz").fighter2Name("Dominick Reyes")
+                .status("COMPLETED").resultWinner("Jan Blachowicz").resultMethod("KO/TKO").build();
+        Fight f2 = Fight.builder()
+                .id(102L).eventId(11L).fighter1Name("Jan Blachowicz").fighter2Name("Israel Adesanya")
+                .status("COMPLETED").resultWinner("Jan Blachowicz").resultMethod("U-DEC").build();
+
+        when(fighterRepository.findBySlug("jan-blachowicz")).thenReturn(Optional.of(jan));
+        when(fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase("Jan Błachowicz", "Jan Błachowicz"))
+                .thenReturn(List.of(f1));
+        when(fightRepository.findAll()).thenReturn(List.of(f1, f2));
+        when(eventRepository.findAllById(any())).thenReturn(List.of(ev1, ev2));
+
+        FighterService.FighterProfileDto profile = fighterService.getProfile("jan-blachowicz").orElseThrow();
+
+        assertEquals(2, profile.getUfcWins());
+        assertEquals(0, profile.getUfcLosses());
+        assertEquals(2, profile.getFightHistory().size());
+        assertEquals(1, profile.getWinsByKo());
+        assertEquals(1, profile.getWinsByDecision());
+    }
 }

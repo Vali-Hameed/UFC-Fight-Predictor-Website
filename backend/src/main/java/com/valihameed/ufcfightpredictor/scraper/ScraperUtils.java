@@ -80,12 +80,27 @@ public class ScraperUtils {
     private static List<String> extractTokens(String name) {
         if (name == null || name.isBlank()) return Collections.emptyList();
 
-        // Strip accents (e.g. José -> Jose)
-        String normalized = Normalizer.normalize(name, Normalizer.Form.NFD);
+        // Transliterate special Latin characters that do not decompose under Unicode NFD
+        String transliterated = name
+                .replace("ł", "l").replace("Ł", "L")
+                .replace("ø", "o").replace("Ø", "O")
+                .replace("đ", "d").replace("Đ", "D")
+                .replace("ð", "d").replace("Ð", "D")
+                .replace("þ", "th").replace("Þ", "Th")
+                .replace("ß", "ss")
+                .replace("æ", "ae").replace("Æ", "Ae")
+                .replace("œ", "oe").replace("Œ", "Oe")
+                .replace("ı", "i").replace("İ", "I");
+
+        // Strip accents (e.g. José -> Jose, Jiří -> Jiri)
+        String normalized = Normalizer.normalize(transliterated, Normalizer.Form.NFD);
         String noAccents = DIACRITICS.matcher(normalized).replaceAll("");
 
-        // Replace punctuation with spaces
-        String clean = PUNCTUATION.matcher(noAccents).replaceAll(" ").toLowerCase().trim();
+        // Strip apostrophes so O'Malley stays one token (omalley) instead of splitting into "o" + "malley"
+        String noApostrophes = noAccents.replace("'", "").replace("\u2019", "").replace("`", "");
+
+        // Replace remaining punctuation with spaces
+        String clean = PUNCTUATION.matcher(noApostrophes).replaceAll(" ").toLowerCase().trim();
         if (clean.isBlank()) return Collections.emptyList();
 
         String[] parts = clean.split("\\s+");
