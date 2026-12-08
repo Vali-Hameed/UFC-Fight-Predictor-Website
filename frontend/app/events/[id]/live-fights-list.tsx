@@ -15,6 +15,7 @@ type LiveFightsListProps = {
   initialFights: FightCardData[];
   isEventStarted: boolean;
   isArchived: boolean;
+  eventDate?: string | null;
   fighterMetaMap?: Record<string, FighterQuickDto>;
 };
 
@@ -67,9 +68,19 @@ function CollapsibleCanceledFights({ fights, isEventStarted, isArchived }: { fig
   );
 }
 
-export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchived: initialIsArchived, fighterMetaMap }: LiveFightsListProps) {
+export function LiveFightsList({
+  eventId,
+  initialFights,
+  isEventStarted: initialIsEventStarted,
+  isArchived: initialIsArchived,
+  eventDate,
+  fighterMetaMap,
+}: LiveFightsListProps) {
   const [fights, setFights] = useState<FightCardData[]>(initialFights);
   const [isArchived, setIsArchived] = useState<boolean>(initialIsArchived);
+  const [isEventStarted, setIsEventStarted] = useState<boolean>(
+    () => initialIsEventStarted || Boolean(eventDate && new Date(eventDate).getTime() <= Date.now())
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -80,32 +91,57 @@ export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchi
     }
   }, []);
 
+  // Re-evaluate event start time in the browser so ISR-cached pages flip to live automatically at start time
+  useEffect(() => {
+    if (isEventStarted || isArchived || !eventDate) return;
+    const startMs = new Date(eventDate).getTime();
+    if (Number.isNaN(startMs)) return;
+    const remainingMs = startMs - Date.now();
+    if (remainingMs <= 0) {
+      setIsEventStarted(true);
+      return;
+    }
+    // Schedule exact flip if event starts within 24 hours
+    if (remainingMs <= 24 * 60 * 60 * 1000) {
+      const timer = setTimeout(() => setIsEventStarted(true), remainingMs);
+      return () => clearTimeout(timer);
+    }
+  }, [eventDate, isEventStarted, isArchived]);
+
+  const hasIncompleteFights = fights.some(f => f.fight.status !== "COMPLETED" && f.fight.status !== "CANCELED");
+
   useEffect(() => {
     // Only poll if the event has started, is not archived, and there are fights that are not completed
-    const hasIncompleteFights = fights.some(f => f.fight.status !== "COMPLETED" && f.fight.status !== "CANCELED");
-    
     if (!isEventStarted || isArchived || !hasIncompleteFights) {
       return;
     }
 
-    const interval = setInterval(async () => {
+    let cancelled = false;
+    const pollFights = async () => {
       try {
         const updatedFights = await apiFetch<FightDto[]>(`/api/v1/events/${eventId}/fights`);
-        if (updatedFights && updatedFights.length > 0) {
-          setFights(current => 
+        if (!cancelled && updatedFights && updatedFights.length > 0) {
+          setFights(current =>
             current.map(card => {
               const updatedFight = updatedFights.find(f => f.id === card.fight.id);
               return updatedFight ? { ...card, fight: updatedFight } : card;
             })
           );
         }
-      } catch (err) {
+      } catch {
         // ignore polling errors
       }
-    }, 30000); // 30 seconds
+    };
 
-    return () => clearInterval(interval);
-  }, [eventId, isEventStarted, isArchived, fights]);
+    // Fetch fresh live status immediately on mount so ISR-cached HTML catches up right away
+    void pollFights();
+    const interval = setInterval(pollFights, 30000); // 30 seconds
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [eventId, isEventStarted, isArchived, hasIncompleteFights]);
 
   const activeFights = fights.filter(f => f.fight.status !== "CANCELED");
   const canceledFights = fights.filter(f => f.fight.status === "CANCELED");

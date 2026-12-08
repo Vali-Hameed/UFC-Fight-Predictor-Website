@@ -1,4 +1,4 @@
-export const revalidate = 3600;
+export const revalidate = 86400;
 
 import { cache } from "react";
 import type { Metadata } from "next";
@@ -12,7 +12,7 @@ import { fetchFighterProfile, FighterProfileDto } from "@/lib/api";
 
 const getCachedFighterProfile = cache(async (slug: string): Promise<FighterProfileDto | null> => {
   try {
-    return await fetchFighterProfile(slug, 3600);
+    return await fetchFighterProfile(slug, 86400);
   } catch {
     return null;
   }

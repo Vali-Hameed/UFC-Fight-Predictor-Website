@@ -9,10 +9,10 @@ import { apiFetch, ApiResponseError, CommunityVoteDto, EventDto, FightDto, Fight
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 
-export const revalidate = 300;
+export const revalidate = 900;
 
 const getCachedEvent = cache(async (id: string): Promise<EventDto> => {
-  return apiFetch<EventDto>(`/api/v1/events/${id}`, { next: { revalidate: 300 } });
+  return apiFetch<EventDto>(`/api/v1/events/${id}`, { next: { revalidate: 900 } });
 });
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
@@ -83,10 +83,10 @@ export default async function EventPage({ params }: EventPageProps) {
   }
 
   const [fights, threads, leaderboard, fullFighterMetaMap] = await Promise.all([
-    apiFetch<FightDto[]>(`/api/v1/events/${id}/fights`, { next: { revalidate: 300 } }).catch(() => [] as FightDto[]),
-    apiFetch<ForumThreadDto[]>(`/api/v1/forum/threads?eventId=${id}`, { next: { revalidate: 300 } }).catch(() => [] as ForumThreadDto[]),
-    getEventLeaderboard(id, 300).catch(() => []),
-    fetchFighterPhotos(3600).catch(() => ({} as Record<string, FighterQuickDto>)),
+    apiFetch<FightDto[]>(`/api/v1/events/${id}/fights`, { next: { revalidate: 900 } }).catch(() => [] as FightDto[]),
+    apiFetch<ForumThreadDto[]>(`/api/v1/forum/threads?eventId=${id}`, { next: { revalidate: 900 } }).catch(() => [] as ForumThreadDto[]),
+    getEventLeaderboard(id, 900).catch(() => []),
+    fetchFighterPhotos(21600).catch(() => ({} as Record<string, FighterQuickDto>)),
   ]);
 
   // Only serialize fighter metadata for the ~24 fighters on THIS card (avoids embedding ~1 MB JSON in every HTML response!)
@@ -106,8 +106,8 @@ export default async function EventPage({ params }: EventPageProps) {
   const fightCards = await Promise.all(
     fights.map(async (fight) => {
       const [mlPrediction, communityVote] = await Promise.all([
-        apiFetch<MlPredictionDto>(`/api/v1/ml/fight/${fight.id}`, { next: { revalidate: 300 } }).catch(() => null),
-        apiFetch<CommunityVoteDto>(`/api/v1/community-votes/${fight.id}`, { next: { revalidate: 300 } }).catch(() => null),
+        apiFetch<MlPredictionDto>(`/api/v1/ml/fight/${fight.id}`, { next: { revalidate: 900 } }).catch(() => null),
+        apiFetch<CommunityVoteDto>(`/api/v1/community-votes/${fight.id}`, { next: { revalidate: 900 } }).catch(() => null),
       ]);
       return { fight, mlPrediction, communityVote };
     })
@@ -206,6 +206,7 @@ export default async function EventPage({ params }: EventPageProps) {
               initialFights={fightCards} 
               isEventStarted={isEventStarted} 
               isArchived={isArchived} 
+              eventDate={event.eventDate}
               fighterMetaMap={fighterMetaMap}
             />
           </div>
