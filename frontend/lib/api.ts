@@ -52,7 +52,14 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-export async function apiFetch<T>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
+export type ApiFetchOptions = RequestInit & {
+  next?: {
+    revalidate?: number | false;
+    tags?: string[];
+  };
+};
+
+export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}, token?: string | null): Promise<T> {
   const headers = new Headers(options.headers ?? {});
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
@@ -61,12 +68,25 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}, token
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-    cache: "no-store"
-  });
+  const isCacheableServerGet =
+    typeof window === "undefined" &&
+    !token &&
+    (!options.method || options.method.toUpperCase() === "GET") &&
+    options.next?.revalidate !== undefined;
+
+  const fetchInit: ApiFetchOptions = isCacheableServerGet
+    ? {
+        ...options,
+        headers,
+      }
+    : {
+        ...options,
+        headers,
+        credentials: "include",
+        cache: "no-store",
+      };
+
+  const response = await fetch(`${API_BASE_URL}${path}`, fetchInit);
 
   if (response.status === 204) {
     return undefined as T;
@@ -236,12 +256,17 @@ export type EventDto = {
   scrapedAt: string | null;
 };
 
-export async function getArchivedEvents(page: number, size: number = 20, excludeIds?: number[]): Promise<PageResponse<EventDto>> {
+export async function getArchivedEvents(
+  page: number,
+  size: number = 20,
+  excludeIds?: number[],
+  revalidate?: number
+): Promise<PageResponse<EventDto>> {
   let url = `/api/v1/events/archived?page=${page}&size=${size}`;
   if (excludeIds && excludeIds.length > 0) {
     url += `&excludeIds=${excludeIds.join(',')}`;
   }
-  return apiFetch<PageResponse<EventDto>>(url);
+  return apiFetch<PageResponse<EventDto>>(url, revalidate !== undefined ? { next: { revalidate } } : {});
 }
 
 export type FightDto = {
@@ -289,8 +314,11 @@ export type BadgeDto = {
   awardedAt: string | null;
 };
 
-export async function getEventLeaderboard(eventId: number | string): Promise<LeaderboardDto[]> {
-  return apiFetch<LeaderboardDto[]>(`/api/v1/leaderboard/event/${eventId}`);
+export async function getEventLeaderboard(eventId: number | string, revalidate?: number): Promise<LeaderboardDto[]> {
+  return apiFetch<LeaderboardDto[]>(
+    `/api/v1/leaderboard/event/${eventId}`,
+    revalidate !== undefined ? { next: { revalidate } } : {}
+  );
 }
 
 export async function getSeasonLeaderboard(seasonId: number | string, page: number = 0): Promise<LeaderboardDto[]> {
@@ -418,8 +446,11 @@ export type GlobalAccuracyDto = {
   totalCommunityPredictions: number;
 };
 
-export async function getGlobalAccuracy(): Promise<GlobalAccuracyDto> {
-  return apiFetch<GlobalAccuracyDto>("/api/v1/stats/global-accuracy");
+export async function getGlobalAccuracy(revalidate?: number): Promise<GlobalAccuracyDto> {
+  return apiFetch<GlobalAccuracyDto>(
+    "/api/v1/stats/global-accuracy",
+    revalidate !== undefined ? { next: { revalidate } } : {}
+  );
 }
 
 export type ProfileDto = {
@@ -795,7 +826,7 @@ export async function fetchFighterDirectory(params: {
   rankedOnly?: boolean;
   page?: number;
   size?: number;
-}): Promise<FighterDirectoryPageDto> {
+}, revalidate?: number): Promise<FighterDirectoryPageDto> {
   const qs = new URLSearchParams();
   if (params.q) qs.set("q", params.q);
   if (params.category) qs.set("category", params.category);
@@ -804,15 +835,24 @@ export async function fetchFighterDirectory(params: {
   if (params.rankedOnly) qs.set("rankedOnly", "true");
   qs.set("page", String(params.page ?? 0));
   qs.set("size", String(params.size ?? 24));
-  return apiFetch<FighterDirectoryPageDto>(`/api/v1/fighters/directory?${qs.toString()}`);
+  return apiFetch<FighterDirectoryPageDto>(
+    `/api/v1/fighters/directory?${qs.toString()}`,
+    revalidate !== undefined ? { next: { revalidate } } : {}
+  );
 }
 
-export async function fetchFighterProfile(slug: string): Promise<FighterProfileDto> {
-  return apiFetch<FighterProfileDto>(`/api/v1/fighters/profile/${encodeURIComponent(slug)}`);
+export async function fetchFighterProfile(slug: string, revalidate?: number): Promise<FighterProfileDto> {
+  return apiFetch<FighterProfileDto>(
+    `/api/v1/fighters/profile/${encodeURIComponent(slug)}`,
+    revalidate !== undefined ? { next: { revalidate } } : {}
+  );
 }
 
-export async function fetchFighterPhotos(): Promise<Record<string, FighterQuickDto>> {
-  return apiFetch<Record<string, FighterQuickDto>>("/api/v1/fighters/photos");
+export async function fetchFighterPhotos(revalidate?: number): Promise<Record<string, FighterQuickDto>> {
+  return apiFetch<Record<string, FighterQuickDto>>(
+    "/api/v1/fighters/photos",
+    revalidate !== undefined ? { next: { revalidate } } : {}
+  );
 }
 
 export async function triggerSyncAllFighters(token: string): Promise<SyncFightersResultDto> {

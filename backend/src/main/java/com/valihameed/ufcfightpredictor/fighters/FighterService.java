@@ -1,5 +1,7 @@
 package com.valihameed.ufcfightpredictor.fighters;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.valihameed.ufcfightpredictor.models.Event;
 import com.valihameed.ufcfightpredictor.models.Fighter;
 import com.valihameed.ufcfightpredictor.models.Fight;
@@ -11,6 +13,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -21,15 +24,49 @@ import org.springframework.transaction.annotation.Transactional;
 import java.text.Normalizer;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class FighterService {
 
     private final FighterRepository fighterRepository;
     private final FightRepository fightRepository;
     private final EventRepository eventRepository;
+
+    private final Cache<String, Map<String, FighterQuickDto>> photoMapCache = Caffeine.newBuilder()
+            .expireAfterWrite(30, TimeUnit.MINUTES)
+            .maximumSize(1)
+            .build();
+
+    private final Cache<String, FightIndex> fightIndexCache = Caffeine.newBuilder()
+            .expireAfterWrite(15, TimeUnit.MINUTES)
+            .maximumSize(1)
+            .build();
+
+    private final Cache<String, Optional<FighterProfileDto>> profileCache = Caffeine.newBuilder()
+            .expireAfterWrite(15, TimeUnit.MINUTES)
+            .maximumSize(3000)
+            .build();
+
+    private final Cache<String, List<String>> categoriesCache = Caffeine.newBuilder()
+            .expireAfterWrite(30, TimeUnit.MINUTES)
+            .maximumSize(1)
+            .build();
+
+    private record FightIndex(Map<String, List<Fight>> fightsByToken) {
+        boolean isEmpty() {
+            return fightsByToken.isEmpty();
+        }
+    }
+
+    public void invalidateCaches() {
+        photoMapCache.invalidateAll();
+        fightIndexCache.invalidateAll();
+        profileCache.invalidateAll();
+        categoriesCache.invalidateAll();
+    }
 
     @Data
     @Builder
@@ -268,7 +305,9 @@ public class FighterService {
         if (active != null) fighter.setActive(active);
         fighter.setUpdatedAt(OffsetDateTime.now());
 
-        return fighterRepository.save(fighter);
+        Fighter saved = fighterRepository.save(fighter);
+        invalidateCaches();
+        return saved;
     }
 
     /**
@@ -374,6 +413,7 @@ public class FighterService {
         if (!modified.isEmpty()) {
             fightRepository.saveAll(modified);
         }
+        invalidateCaches();
         return modified.size();
     }
 
@@ -477,6 +517,7 @@ public class FighterService {
                     .build());
         }
 
+        List<String> categories = categoriesCache.get("ALL", k -> fighterRepository.findDistinctCategories());
         return FighterDirectoryPageDto.builder()
                 .content(summaries)
                 .page(safePage)
@@ -484,7 +525,7 @@ public class FighterService {
                 .totalElements(totalElements)
                 .totalPages(totalPages)
                 .last(last)
-                .categories(fighterRepository.findDistinctCategories())
+                .categories(categories != null ? categories : List.of())
                 .build();
     }
 
@@ -688,6 +729,10 @@ public class FighterService {
     }
 
     public Map<String, FighterQuickDto> getFighterPhotoMap() {
+        Map<String, FighterQuickDto> cached = photoMapCache.getIfPresent("ALL");
+        if (cached != null) {
+            return cached;
+        }
         List<Fighter> all = fighterRepository.findAll();
         Map<String, FighterQuickDto> map = new LinkedHashMap<>();
         for (Fighter f : all) {
@@ -708,12 +753,81 @@ public class FighterService {
             map.put(f.getName(), dto);
             map.putIfAbsent(f.getNormalizedName(), dto);
         }
-        return map;
+        Map<String, FighterQuickDto> unmodifiable = Collections.unmodifiableMap(map);
+        if (!unmodifiable.isEmpty()) {
+            photoMapCache.put("ALL", unmodifiable);
+        }
+        return unmodifiable;
+    }
+
+    private FightIndex getOrBuildFightIndex() {
+        FightIndex cached = fightIndexCache.getIfPresent("ALL");
+        if (cached != null) {
+            return cached;
+        }
+        List<Fight> allFights = fightRepository.findAll();
+        if (allFights == null || allFights.isEmpty()) {
+            return new FightIndex(Map.of());
+        }
+        Map<String, Set<Fight>> tokenBuckets = new HashMap<>();
+        for (Fight f : allFights) {
+            indexFightName(f.getFighter1Name(), f, tokenBuckets);
+            indexFightName(f.getFighter2Name(), f, tokenBuckets);
+        }
+        Map<String, List<Fight>> frozen = new HashMap<>(tokenBuckets.size());
+        for (Map.Entry<String, Set<Fight>> entry : tokenBuckets.entrySet()) {
+            frozen.put(entry.getKey(), List.copyOf(entry.getValue()));
+        }
+        FightIndex index = new FightIndex(Collections.unmodifiableMap(frozen));
+        fightIndexCache.put("ALL", index);
+        return index;
+    }
+
+    private static void indexFightName(String rawName, Fight fight, Map<String, Set<Fight>> tokenBuckets) {
+        String norm = normalizeName(rawName);
+        if (norm.isBlank()) return;
+        for (String token : norm.split(" ")) {
+            if (!token.isBlank()) {
+                tokenBuckets.computeIfAbsent(token, k -> new LinkedHashSet<>()).add(fight);
+            }
+        }
+        String compact = norm.replace(" ", "");
+        if (!compact.isBlank()) {
+            tokenBuckets.computeIfAbsent(compact, k -> new LinkedHashSet<>()).add(fight);
+        }
+    }
+
+    private static List<Fight> findCandidateFightsFromIndex(FightIndex index, String targetName) {
+        String norm = normalizeName(targetName);
+        if (norm.isBlank()) return List.of();
+        Map<Long, Fight> candidates = new LinkedHashMap<>();
+        String compact = norm.replace(" ", "");
+        for (Fight f : index.fightsByToken().getOrDefault(compact, List.of())) {
+            if (f.getId() != null) candidates.putIfAbsent(f.getId(), f);
+        }
+        for (String token : norm.split(" ")) {
+            if (token.length() < 2) continue;
+            for (Fight f : index.fightsByToken().getOrDefault(token, List.of())) {
+                if (f.getId() != null) candidates.putIfAbsent(f.getId(), f);
+            }
+        }
+        List<Fight> matched = new ArrayList<>();
+        for (Fight f : candidates.values()) {
+            if (isStrictNameMatch(f.getFighter1Name(), targetName) || isStrictNameMatch(f.getFighter2Name(), targetName)) {
+                matched.add(f);
+            }
+        }
+        return matched;
     }
 
     public Optional<FighterProfileDto> getProfile(String slugOrName) {
         if (!hasText(slugOrName)) return Optional.empty();
         String querySlug = toSlug(slugOrName);
+        Optional<FighterProfileDto> cachedProfile = profileCache.getIfPresent(querySlug);
+        if (cachedProfile != null) {
+            return cachedProfile;
+        }
+
         String queryNorm = normalizeName(slugOrName);
 
         Optional<Fighter> fighterOpt = fighterRepository.findBySlug(querySlug);
@@ -725,9 +839,9 @@ public class FighterService {
         }
         if (fighterOpt.isEmpty()) {
             String compactQuery = queryNorm.replace(" ", "");
-            for (Fighter f : fighterRepository.findAll()) {
-                if (f.getNormalizedName() != null && f.getNormalizedName().replace(" ", "").equals(compactQuery)) {
-                    fighterOpt = Optional.of(f);
+            for (FighterQuickDto quick : getFighterPhotoMap().values()) {
+                if (quick.getName() != null && normalizeName(quick.getName()).replace(" ", "").equals(compactQuery)) {
+                    fighterOpt = fighterRepository.findBySlug(quick.getSlug());
                     break;
                 }
             }
@@ -736,23 +850,20 @@ public class FighterService {
         Fighter fighter = fighterOpt.orElse(null);
         String targetName = fighter != null ? fighter.getName() : slugOrName.replace('-', ' ').trim();
 
-        // Find ALL fights involving this fighter across spelling/accent/order variations
-        // (e.g. "Benoit Saint Denis" + "Benoit Saint-Denis", "Jiří Procházka" + "Jiri Prochazka", "Zhang Weili" + "Weili Zhang")
-        Map<Long, Fight> matchedById = new LinkedHashMap<>();
-        for (Fight f : fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(targetName, targetName)) {
-            if (f.getId() != null) matchedById.put(f.getId(), f);
+        // Find ALL fights involving this fighter across spelling/accent/order variations using the cached in-memory FightIndex
+        // (avoids full-table scans on Supabase Postgres for every profile request!)
+        List<Fight> matchingFights;
+        FightIndex index = getOrBuildFightIndex();
+        if (!index.isEmpty()) {
+            matchingFights = findCandidateFightsFromIndex(index, targetName);
+        } else {
+            // Fallback for unit tests that stub per-fighter queries rather than findAll()
+            matchingFights = new ArrayList<>(
+                    fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase(targetName, targetName));
         }
-        for (Fight f : fightRepository.findAll()) {
-            if (f.getId() != null && matchedById.containsKey(f.getId())) continue;
-            if (isStrictNameMatch(f.getFighter1Name(), targetName) || isStrictNameMatch(f.getFighter2Name(), targetName)) {
-                if (f.getId() != null) {
-                    matchedById.put(f.getId(), f);
-                }
-            }
-        }
-        List<Fight> matchingFights = new ArrayList<>(matchedById.values());
 
         if (fighter == null && matchingFights.isEmpty()) {
+            profileCache.put(querySlug, Optional.empty());
             return Optional.empty();
         }
 
@@ -903,7 +1014,7 @@ public class FighterService {
             }
         }
 
-        return Optional.of(FighterProfileDto.builder()
+        Optional<FighterProfileDto> result = Optional.of(FighterProfileDto.builder()
                 .id(fighter != null ? fighter.getId() : null)
                 .apiSportsId(fighter != null ? fighter.getApiSportsId() : null)
                 .name(displayName)
@@ -937,63 +1048,44 @@ public class FighterService {
                 .upcomingFight(upcomingFight)
                 .fightHistory(history)
                 .build());
+        profileCache.put(querySlug, result);
+        return result;
     }
 
     private Map<String, int[]> buildQuickRecordIndex(List<Fighter> pageFighters) {
         Map<String, int[]> records = new HashMap<>();
         if (pageFighters == null || pageFighters.isEmpty()) return records;
 
-        Set<String> targetNorms = new HashSet<>();
-        Map<String, String> targetDisplayByNorm = new HashMap<>();
-        for (Fighter f : pageFighters) {
-            String norm = normalizeName(f.getName());
-            if (!norm.isBlank()) {
-                targetNorms.add(norm);
-                targetDisplayByNorm.putIfAbsent(norm, f.getName());
-                records.put(norm, new int[]{0, 0, 0});
-            }
-        }
-
-        List<Fight> allFights = fightRepository.findAll();
-        if (allFights.isEmpty()) {
+        FightIndex index = getOrBuildFightIndex();
+        if (index.isEmpty()) {
             // Fallback for unit tests that stub per-fighter queries rather than findAll()
-            for (String norm : targetNorms) {
-                records.put(norm, computeQuickRecord(targetDisplayByNorm.get(norm)));
+            for (Fighter f : pageFighters) {
+                String norm = normalizeName(f.getName());
+                if (!norm.isBlank()) {
+                    records.put(norm, computeQuickRecord(f.getName()));
+                }
             }
             return records;
         }
 
-        for (Fight f : allFights) {
-            if (!"COMPLETED".equalsIgnoreCase(f.getStatus()) || !hasText(f.getResultWinner())) continue;
-            String wLower = f.getResultWinner().trim().toLowerCase(Locale.ROOT);
-            if (wLower.contains("no contest") || wLower.contains("canceled")) continue;
-            boolean isDraw = wLower.contains("draw");
-
-            for (String sideName : List.of(
-                    f.getFighter1Name() != null ? f.getFighter1Name() : "",
-                    f.getFighter2Name() != null ? f.getFighter2Name() : "")) {
-                if (sideName.isBlank()) continue;
-                String sideNorm = normalizeName(sideName);
-                String matchedNorm = targetNorms.contains(sideNorm) ? sideNorm : null;
-                if (matchedNorm == null) {
-                    for (String candNorm : targetNorms) {
-                        if (isStrictNameMatch(targetDisplayByNorm.get(candNorm), sideName)) {
-                            matchedNorm = candNorm;
-                            break;
-                        }
-                    }
-                }
-                if (matchedNorm == null) continue;
-                int[] rec = records.get(matchedNorm);
-                if (isDraw) {
-                    rec[2]++;
-                } else if (isStrictNameMatch(sideName, f.getResultWinner())
-                        || ScraperUtils.isMatch(sideName, f.getResultWinner())) {
-                    rec[0]++;
+        for (Fighter fighter : pageFighters) {
+            String norm = normalizeName(fighter.getName());
+            if (norm.isBlank()) continue;
+            int wins = 0, losses = 0, draws = 0;
+            for (Fight f : findCandidateFightsFromIndex(index, fighter.getName())) {
+                if (!"COMPLETED".equalsIgnoreCase(f.getStatus()) || !hasText(f.getResultWinner())) continue;
+                String wLower = f.getResultWinner().trim().toLowerCase(Locale.ROOT);
+                if (wLower.contains("no contest") || wLower.contains("canceled")) continue;
+                if (wLower.contains("draw")) {
+                    draws++;
+                } else if (isStrictNameMatch(fighter.getName(), f.getResultWinner())
+                        || ScraperUtils.isMatch(fighter.getName(), f.getResultWinner())) {
+                    wins++;
                 } else {
-                    rec[1]++;
+                    losses++;
                 }
             }
+            records.put(norm, new int[]{wins, losses, draws});
         }
         return records;
     }

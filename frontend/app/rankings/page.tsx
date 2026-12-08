@@ -1,4 +1,4 @@
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -47,7 +47,7 @@ function isWomensDivision(div: string | null | undefined): boolean {
 }
 
 export default async function RankingsPage() {
-  const photoMap = await fetchFighterPhotos().catch(() => ({} as Record<string, FighterQuickDto>));
+  const photoMap = await fetchFighterPhotos(3600).catch(() => ({} as Record<string, FighterQuickDto>));
 
   // Deduplicate fighters by slug
   const uniqueFighters: FighterQuickDto[] = [];

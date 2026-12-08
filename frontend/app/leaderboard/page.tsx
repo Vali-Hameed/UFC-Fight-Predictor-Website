@@ -1,4 +1,4 @@
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -19,8 +19,8 @@ import { LeaderboardView } from "@/components/leaderboard-view";
 
 export default async function LeaderboardPage() {
   const [leaderboard, filters] = await Promise.all([
-    apiFetch<LeaderboardDto[]>("/api/v1/leaderboard").catch(() => []),
-    apiFetch<LeaderboardFiltersDto>("/api/v1/leaderboard/filters").catch(() => null),
+    apiFetch<LeaderboardDto[]>("/api/v1/leaderboard", { next: { revalidate: 300 } }).catch(() => []),
+    apiFetch<LeaderboardFiltersDto>("/api/v1/leaderboard/filters", { next: { revalidate: 300 } }).catch(() => null),
   ]);
 
   const faqJsonLd = {

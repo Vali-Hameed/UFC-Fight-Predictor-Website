@@ -267,17 +267,20 @@ class FighterServiceTest {
                 .status("COMPLETED").resultWinner("Jan Blachowicz").resultMethod("U-DEC").build();
 
         when(fighterRepository.findBySlug("jan-blachowicz")).thenReturn(Optional.of(jan));
-        when(fightRepository.findByFighter1NameIgnoreCaseOrFighter2NameIgnoreCase("Jan Błachowicz", "Jan Błachowicz"))
-                .thenReturn(List.of(f1));
         when(fightRepository.findAll()).thenReturn(List.of(f1, f2));
         when(eventRepository.findAllById(any())).thenReturn(List.of(ev1, ev2));
 
         FighterService.FighterProfileDto profile = fighterService.getProfile("jan-blachowicz").orElseThrow();
+        // Second call should be served from Caffeine cache without re-querying Supabase
+        FighterService.FighterProfileDto cachedProfile = fighterService.getProfile("jan-blachowicz").orElseThrow();
 
         assertEquals(2, profile.getUfcWins());
         assertEquals(0, profile.getUfcLosses());
         assertEquals(2, profile.getFightHistory().size());
         assertEquals(1, profile.getWinsByKo());
         assertEquals(1, profile.getWinsByDecision());
+        assertEquals(profile, cachedProfile);
+        verify(fightRepository, times(1)).findAll();
+        verify(fighterRepository, times(1)).findBySlug("jan-blachowicz");
     }
 }

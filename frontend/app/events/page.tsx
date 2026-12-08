@@ -1,4 +1,4 @@
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -20,7 +20,7 @@ import { apiFetch, EventDto, FightDto, MlPredictionDto, getEventDisplayStatus, g
 import { ArchivedEventsDropdown } from "./archived-events-dropdown";
 
 export default async function EventsPage() {
-  const events = await apiFetch<EventDto[]>("/api/v1/events").catch((e) => {
+  const events = await apiFetch<EventDto[]>("/api/v1/events", { next: { revalidate: 300 } }).catch((e) => {
     console.error("Events fetch failed:", e);
     return [];
   });
@@ -44,7 +44,7 @@ export default async function EventsPage() {
 
   const excludeIds = scheduleEventsRaw.map(e => e.id);
 
-  const firstArchivedPage = await getArchivedEvents(0, 20, excludeIds).catch(() => ({
+  const firstArchivedPage = await getArchivedEvents(0, 20, excludeIds, 300).catch(() => ({
     content: [] as EventDto[],
     last: true,
     totalPages: 0,
@@ -58,11 +58,11 @@ export default async function EventsPage() {
       let mainPrediction: MlPredictionDto | null = null;
       let mainFightStatus: string | null = null;
       try {
-        const fights = await apiFetch<FightDto[]>(`/api/v1/events/${event.id}/fights`);
+        const fights = await apiFetch<FightDto[]>(`/api/v1/events/${event.id}/fights`, { next: { revalidate: 300 } });
         const mainFight = fights.find((f) => f.isMainEvent) || fights[0];
         if (mainFight) {
           mainFightStatus = mainFight.status;
-          mainPrediction = await apiFetch<MlPredictionDto>(`/api/v1/ml/fight/${mainFight.id}`).catch(() => null);
+          mainPrediction = await apiFetch<MlPredictionDto>(`/api/v1/ml/fight/${mainFight.id}`, { next: { revalidate: 300 } }).catch(() => null);
         }
       } catch {
         // Ignore

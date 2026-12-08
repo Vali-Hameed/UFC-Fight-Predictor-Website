@@ -1,5 +1,6 @@
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { Route } from "next";
@@ -9,15 +10,22 @@ import { LocalTime } from "@/components/local-time";
 import { FighterHeroAvatar } from "@/components/fighter-hero-avatar";
 import { fetchFighterProfile, FighterProfileDto } from "@/lib/api";
 
+const getCachedFighterProfile = cache(async (slug: string): Promise<FighterProfileDto | null> => {
+  try {
+    return await fetchFighterProfile(slug, 3600);
+  } catch {
+    return null;
+  }
+});
+
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  try {
-    const fighter = await fetchFighterProfile(slug);
-    if (fighter) {
+  const fighter = await getCachedFighterProfile(slug);
+  if (fighter) {
       const statusLabel = fighter.isChampion
         ? `UFC ${fighter.championDivision || fighter.category || ""} Champion`.trim()
         : fighter.isInterimChampion
@@ -53,9 +61,6 @@ export async function generateMetadata({
         },
       };
     }
-  } catch {
-    // Fall back to default metadata
-  }
   return {
     title: "UFC Fighter Profile | FightPicks",
     description: "UFC fighter profile, physical measurements, record, and fight history on FightPicks.",
@@ -83,12 +88,7 @@ export default async function FighterProfilePage({
 }) {
   const { slug } = await params;
 
-  let fighter: FighterProfileDto | null = null;
-  try {
-    fighter = await fetchFighterProfile(slug);
-  } catch {
-    fighter = null;
-  }
+  const fighter = await getCachedFighterProfile(slug);
 
   if (!fighter) {
     notFound();

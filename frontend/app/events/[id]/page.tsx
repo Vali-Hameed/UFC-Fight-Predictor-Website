@@ -1,19 +1,24 @@
+import { cache } from "react";
 import Link from "next/link";
 import { SectionCard } from "@/components/section-card";
 import { PredictionCard } from "@/components/prediction-card";
 import { LocalTime } from "@/components/local-time";
 import { LiveFightsList } from "./live-fights-list";
 import { CosmeticUsername } from "@/components/cosmetic-username";
-import { apiFetch, ApiResponseError, CommunityVoteDto, EventDto, FightDto, FighterQuickDto, ForumThreadDto, MlPredictionDto, fetchFighterPhotos, getEventLeaderboard, getEventDisplayStatus, formatEventDate } from "@/lib/api";
+import { apiFetch, ApiResponseError, CommunityVoteDto, EventDto, FightDto, FighterQuickDto, ForumThreadDto, MlPredictionDto, fetchFighterPhotos, getEventLeaderboard, getEventDisplayStatus, formatEventDate, normalizeFighterName } from "@/lib/api";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
+
+const getCachedEvent = cache(async (id: string): Promise<EventDto> => {
+  return apiFetch<EventDto>(`/api/v1/events/${id}`, { next: { revalidate: 300 } });
+});
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
   try {
-    const event = await apiFetch<EventDto>(`/api/v1/events/${id}`);
+    const event = await getCachedEvent(id);
     if (event) {
       return {
         title: `${event.name} Predictions & Odds | FightPicks`,
@@ -38,12 +43,10 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 type EventPageProps = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 };
 
-export default async function EventPage({ params, searchParams }: EventPageProps) {
+export default async function EventPage({ params }: EventPageProps) {
   const { id } = await params;
-  const isArchived = (await searchParams).archived === "true";
 
   // Fetch event — only call notFound() for genuine 404s.
   // For any other error (429, 500, network), show an error message instead
@@ -52,7 +55,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   let fetchError: string | null = null;
 
   try {
-    event = await apiFetch<EventDto>(`/api/v1/events/${id}`);
+    event = await getCachedEvent(id);
   } catch (err) {
     if (err instanceof ApiResponseError && err.status === 404) {
       notFound();
@@ -79,17 +82,36 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     );
   }
 
-  const fights = await apiFetch<FightDto[]>(`/api/v1/events/${id}/fights`).catch(() => [] as FightDto[]);
-  const threads = await apiFetch<ForumThreadDto[]>(`/api/v1/forum/threads?eventId=${id}`).catch(() => []);
-  const leaderboard = await getEventLeaderboard(id).catch(() => []);
-  const fighterMetaMap = await fetchFighterPhotos().catch(() => ({} as Record<string, FighterQuickDto>));
+  const [fights, threads, leaderboard, fullFighterMetaMap] = await Promise.all([
+    apiFetch<FightDto[]>(`/api/v1/events/${id}/fights`, { next: { revalidate: 300 } }).catch(() => [] as FightDto[]),
+    apiFetch<ForumThreadDto[]>(`/api/v1/forum/threads?eventId=${id}`, { next: { revalidate: 300 } }).catch(() => [] as ForumThreadDto[]),
+    getEventLeaderboard(id, 300).catch(() => []),
+    fetchFighterPhotos(3600).catch(() => ({} as Record<string, FighterQuickDto>)),
+  ]);
 
-  const fightCards: { fight: FightDto; mlPrediction: MlPredictionDto | null; communityVote: CommunityVoteDto | null }[] = [];
+  // Only serialize fighter metadata for the ~24 fighters on THIS card (avoids embedding ~1 MB JSON in every HTML response!)
+  const fighterMetaMap: Record<string, FighterQuickDto> = {};
   for (const fight of fights) {
-    const mlPrediction = await apiFetch<MlPredictionDto>(`/api/v1/ml/fight/${fight.id}`).catch(() => null);
-    const communityVote = await apiFetch<CommunityVoteDto>(`/api/v1/community-votes/${fight.id}`).catch(() => null);
-    fightCards.push({ fight, mlPrediction, communityVote });
+    for (const name of [fight.fighter1Name, fight.fighter2Name]) {
+      if (!name) continue;
+      const norm = normalizeFighterName(name);
+      const match = fullFighterMetaMap[name] ?? fullFighterMetaMap[norm];
+      if (match) {
+        fighterMetaMap[name] = match;
+        if (norm) fighterMetaMap[norm] = match;
+      }
+    }
   }
+
+  const fightCards = await Promise.all(
+    fights.map(async (fight) => {
+      const [mlPrediction, communityVote] = await Promise.all([
+        apiFetch<MlPredictionDto>(`/api/v1/ml/fight/${fight.id}`, { next: { revalidate: 300 } }).catch(() => null),
+        apiFetch<CommunityVoteDto>(`/api/v1/community-votes/${fight.id}`, { next: { revalidate: 300 } }).catch(() => null),
+      ]);
+      return { fight, mlPrediction, communityVote };
+    })
+  );
 
   fightCards.sort((a, b) => {
     if (a.fight.isMainEvent && !b.fight.isMainEvent) return -1;
@@ -122,6 +144,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const isEventStarted = event.eventDate ? new Date(event.eventDate) < new Date() : false;
   const mainFightStatus = fightCards.find(f => f.fight.isMainEvent)?.fight.status || fightCards[0]?.fight.status;
   const displayStatus = getEventDisplayStatus(event, mainFightStatus);
+  const isArchived = displayStatus === "COMPLETED";
 
   const mainCardEntry = fightCards.find((f) => f.fight.isMainEvent) ?? fightCards[0] ?? null;
 

@@ -2,28 +2,31 @@ import type { MetadataRoute } from "next";
 
 export default function robots(): MetadataRoute.Robots {
   const baseUrl = "https://fightpicks.net";
-  const disallowed = ["/admin/", "/profile/", "/notifications/", "/api/"];
 
   return {
     rules: [
       {
-        userAgent: "*",
-        allow: "/",
-        disallow: disallowed,
-      },
-      {
         userAgent: [
+          "GPTBot",
           "OAI-SearchBot",
           "ChatGPT-User",
-          "GPTBot",
-          "PerplexityBot",
           "ClaudeBot",
           "Claude-Web",
+          "anthropic-ai",
+          "PerplexityBot",
+          "CCBot",
+          "Bytespider",
+          "Amazonbot",
           "Google-Extended",
           "Applebot-Extended",
+          "Meta-ExternalAgent",
         ],
+        disallow: "/",
+      },
+      {
+        userAgent: "*",
         allow: "/",
-        disallow: disallowed,
+        disallow: ["/admin/", "/profile/", "/notifications/", "/api/"],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

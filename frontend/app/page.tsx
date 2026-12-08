@@ -1,4 +1,4 @@
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SectionCard } from "@/components/section-card";
@@ -22,8 +22,11 @@ export const metadata: Metadata = {
 };
 
 export default async function HomePage() {
-  const events = await apiFetch<EventDto[]>("/api/v1/events").catch(() => []);
-  const leaderboard = await apiFetch<LeaderboardDto[]>("/api/v1/leaderboard").catch(() => []);
+  const [events, leaderboard, globalStats] = await Promise.all([
+    apiFetch<EventDto[]>("/api/v1/events", { next: { revalidate: 300 } }).catch(() => []),
+    apiFetch<LeaderboardDto[]>("/api/v1/leaderboard", { next: { revalidate: 300 } }).catch(() => []),
+    getGlobalAccuracy(300).catch(() => ({ aiAccuracy: 0, communityAccuracy: 0, totalAiFights: 0, totalCommunityPredictions: 0 })),
+  ]);
   const eventsWithStatus = events.map(e => ({ ...e, displayStatus: getEventDisplayStatus(e) }));
   
   const upcomingEventsRaw = eventsWithStatus.filter((e) => e.displayStatus === "UPCOMING" || e.displayStatus === "LIVE");
@@ -36,7 +39,6 @@ export default async function HomePage() {
   const nextUpcomingEvent = upcomingEventsRaw.find(e => e.displayStatus === "UPCOMING");
   const featuredEvent = liveEvent ?? nextUpcomingEvent ?? eventsWithStatus[0] ?? null;
 
-  const globalStats = await getGlobalAccuracy().catch(() => ({ aiAccuracy: 0, communityAccuracy: 0, totalAiFights: 0, totalCommunityPredictions: 0 }));
   let communityAccuracy = globalStats.communityAccuracy;
   let aiAccuracy = globalStats.aiAccuracy;
 

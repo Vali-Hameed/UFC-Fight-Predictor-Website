@@ -18,6 +18,10 @@ jest.mock("@/lib/api", () => ({
     }
   },
   getEventLeaderboard: (...args: unknown[]) => mockApiFetch("/api/v1/leaderboard/event/" + args[0]),
+  fetchFighterPhotos: () => Promise.resolve({}),
+  getEventDisplayStatus: (event: { status?: string | null }) => event?.status ?? "UPCOMING",
+  normalizeFighterName: (name: string | null | undefined) => (name ?? "").trim().toLowerCase(),
+  formatEventDate: (d: string | null) => d,
 }));
 
 jest.mock("next/navigation", () => ({
@@ -31,7 +35,7 @@ jest.mock("@/components/prediction-card", () => ({
 
 async function renderEventPage(id: string) {
   const EventPage = (await import("@/app/events/[id]/page")).default;
-  const jsx = await EventPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) });
+  const jsx = await EventPage({ params: Promise.resolve({ id }) });
   return render(jsx as any);
 }
 
@@ -53,7 +57,7 @@ describe("EventPage", () => {
 
     await renderEventPage("1");
 
-    expect(screen.getByText("UFC 300")).toBeInTheDocument();
+    expect(screen.getAllByText("UFC 300")[0]).toBeInTheDocument();
     expect(screen.getByTestId("prediction-card")).toBeInTheDocument();
   });
 

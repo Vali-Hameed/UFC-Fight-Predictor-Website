@@ -67,8 +67,18 @@ function CollapsibleCanceledFights({ fights, isEventStarted, isArchived }: { fig
   );
 }
 
-export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchived, fighterMetaMap }: LiveFightsListProps) {
+export function LiveFightsList({ eventId, initialFights, isEventStarted, isArchived: initialIsArchived, fighterMetaMap }: LiveFightsListProps) {
   const [fights, setFights] = useState<FightCardData[]>(initialFights);
+  const [isArchived, setIsArchived] = useState<boolean>(initialIsArchived);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("archived") === "true") {
+        setIsArchived(true);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     // Only poll if the event has started, is not archived, and there are fights that are not completed

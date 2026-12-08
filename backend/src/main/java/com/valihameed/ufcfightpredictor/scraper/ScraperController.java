@@ -331,6 +331,7 @@ public class ScraperController {
                 if (fighterService.populateMissingFightPhotos(savedFights)) {
                     fightRepository.saveAll(savedFights);
                 }
+                fighterService.invalidateCaches();
             } catch (Exception ex) {
                 // Never fail fight upsert because of optional photo enrichment
             }
@@ -369,6 +370,9 @@ public class ScraperController {
                     }
                 }
             });
+        }
+        if (fighterService != null) {
+            fighterService.invalidateCaches();
         }
         return ResponseEntity.ok().body("results upserted");
     }
