@@ -71,6 +71,8 @@ public class securityConfig{
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOriginPatterns(List.of(
             frontendUrl,
+            "https://www.fightpicks.net",
+            "https://*.workers.dev",
             "https://*.vercel.app",
             "http://localhost:3000"
         ));

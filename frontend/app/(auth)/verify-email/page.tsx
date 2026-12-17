@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SectionCard } from "@/components/section-card";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 import { toast } from "sonner";
 
 export default function VerifyEmailPage() {
@@ -51,7 +51,7 @@ export default function VerifyEmailPage() {
     }
     setResending(true);
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/api/v1/registration/resend-verification`, {
+      const response = await fetch(`${API_BASE_URL}/api/v1/registration/resend-verification`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: emailToResend })

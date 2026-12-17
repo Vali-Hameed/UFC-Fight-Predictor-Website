@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { Providers } from "@/app/providers";
 import Link from "next/link";
 import { CookieBanner } from "@/components/cookie-banner";
-import { GoogleAnalytics } from '@next/third-parties/google';
+import Script from "next/script";
 const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-sans" });
 const manrope = Manrope({ subsets: ["latin"], variable: "--font-alt" });
 
@@ -58,8 +58,11 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
           </footer>
           <CookieBanner />
         </Providers>
+        <Script src="https://www.googletagmanager.com/gtag/js?id=G-NPLD3VXFBX" strategy="afterInteractive" />
+        <Script id="google-analytics" strategy="afterInteractive">
+          {`window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-NPLD3VXFBX');`}
+        </Script>
       </body>
-      <GoogleAnalytics gaId="G-NPLD3VXFBX" />
     </html>
   );
 }

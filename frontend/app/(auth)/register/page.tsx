@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SectionCard } from "@/components/section-card";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 import { PasswordInput } from "@/components/password-input";
 import { toast } from "sonner";
 
@@ -59,7 +59,7 @@ export default function RegisterPage() {
     if (!unverifiedEmail) return;
     setResending(true);
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/api/v1/registration/resend-verification`, {
+      const response = await fetch(`${API_BASE_URL}/api/v1/registration/resend-verification`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: unverifiedEmail })

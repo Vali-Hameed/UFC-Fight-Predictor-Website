@@ -6,6 +6,7 @@ import { SectionCard } from "@/components/section-card";
 import { useAuth } from "@/lib/session";
 import { toast } from "sonner";
 import { PasswordInput } from "@/components/password-input";
+import { API_BASE_URL } from "@/lib/api";
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -46,7 +47,7 @@ export default function LoginPage() {
     if (!unverifiedEmail) return;
     setResending(true);
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"}/api/v1/registration/resend-verification`, {
+      const response = await fetch(`${API_BASE_URL}/api/v1/registration/resend-verification`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: unverifiedEmail })
