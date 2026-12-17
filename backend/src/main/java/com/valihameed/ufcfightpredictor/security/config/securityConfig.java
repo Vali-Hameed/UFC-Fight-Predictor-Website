@@ -73,7 +73,6 @@ public class securityConfig{
             frontendUrl,
             "https://www.fightpicks.net",
             "https://*.workers.dev",
-            "https://*.vercel.app",
             "http://localhost:3000"
         ));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
